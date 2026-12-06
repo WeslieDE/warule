@@ -88,3 +88,16 @@ pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNI
 pub fn safe_component(s: &str) -> bool {
     !s.is_empty() && s.len() <= 100 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn safe_component_rejects_traversal() {
+        assert!(safe_component("GE-Proton9-20"));
+        assert!(!safe_component("../etc"));
+        assert!(!safe_component(".hidden"));
+        assert!(!safe_component("a/b"));
+        assert!(!safe_component(""));
+    }
+}

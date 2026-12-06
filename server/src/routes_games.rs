@@ -178,3 +178,20 @@ async fn remove(_a: AdminUser, State(st): State<AppState>, Path(id): Path<String
     sqlx::query("DELETE FROM wishlist WHERE game_id=?").bind(&id).execute(&st.db).await?;
     Ok(Json(serde_json::json!({"ok": true})))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn game_ids() {
+        assert!(valid_id("my-game_1.0"));
+        assert!(!valid_id("../x"));
+        assert!(!valid_id("Upper"));
+        assert!(!valid_id(""));
+    }
+    #[test]
+    fn sniff_rejects_exe() {
+        assert_eq!(sniff(b"PK\x03\x04restofzip"), Some("application/zip"));
+        assert_eq!(sniff(b"MZ\x90\x00\x03\x00\x00\x00\x04\x00"), None);
+    }
+}

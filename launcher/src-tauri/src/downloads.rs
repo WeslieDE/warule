@@ -248,3 +248,29 @@ pub fn extract_tar(archive: &Path, dest: &Path, url: &str) -> Result<(), String>
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn extract_zip_blocks_path_traversal() {
+        let dir = std::env::temp_dir().join(format!("warule-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zp = dir.join("t.zip");
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            z.start_file("ok/game.exe", o).unwrap(); z.write_all(b"x").unwrap();
+            z.start_file("../evil.txt", o).unwrap(); z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let out = dir.join("out");
+        extract_zip(&zp, &out).unwrap();
+        assert!(out.join("ok/game.exe").exists());
+        assert!(!dir.join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
