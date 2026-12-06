@@ -1,3 +1,4 @@
+use crate::Lk;
 use crate::AppState;
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use futures_util::{SinkExt, StreamExt};
@@ -11,13 +12,13 @@ const DISCORD_APP_ID: &str = match option_env!("WARULE_DISCORD_APP_ID") { Some(v
 
 impl AppState {
     pub fn set_presence(&self, game: Option<String>, name: Option<String>) {
-        *self.presence.lock().unwrap() = game.clone();
-        if let Some(tx) = self.ws_tx.lock().unwrap().as_ref() { let _ = tx.send(WsClient::Presence { game }); }
+        *self.presence.lk() = game.clone();
+        if let Some(tx) = self.ws_tx.lk().as_ref() { let _ = tx.send(WsClient::Presence { game }); }
         self.discord_set(name);
     }
     fn discord_set(&self, name: Option<String>) {
-        if DISCORD_APP_ID.is_empty() || !self.cfg.lock().unwrap().discord_enabled { return; }
-        let mut d = self.discord.lock().unwrap();
+        if DISCORD_APP_ID.is_empty() || !self.cfg.lk().discord_enabled { return; }
+        let mut d = self.discord.lk();
         if name.is_none() {
             if let Some(c) = d.as_mut() { let _ = c.clear_activity(); }
             return;
@@ -43,18 +44,18 @@ fn ws_url(srv: &str, token: &str) -> String {
 pub async fn ws_loop(st: Arc<AppState>) {
     let mut backoff = 2u64;
     loop {
-        let (srv, tok) = { let c = st.cfg.lock().unwrap(); (c.server_url.clone(), c.access_token.clone()) };
+        let (srv, tok) = { let c = st.cfg.lk(); (c.server_url.clone(), c.access_token.clone()) };
         let (Some(srv), Some(_)) = (srv, tok) else { tokio::time::sleep(Duration::from_secs(2)).await; continue };
         // frischen Token sicherstellen
         if st.get::<serde_json::Value>("/api/me").await.is_err() { tokio::time::sleep(Duration::from_secs(backoff)).await; backoff = (backoff * 2).min(60); continue; }
-        let tok = st.cfg.lock().unwrap().access_token.clone().unwrap_or_default();
+        let tok = st.cfg.lk().access_token.clone().unwrap_or_default();
         match tokio_tungstenite::connect_async(ws_url(&srv, &tok)).await {
             Ok((sock, _)) => {
                 backoff = 2;
                 let (mut sink, mut stream) = sock.split();
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WsClient>();
-                *st.ws_tx.lock().unwrap() = Some(tx.clone());
-                let cur = st.presence.lock().unwrap().clone();
+                *st.ws_tx.lk() = Some(tx.clone());
+                let cur = st.presence.lk().clone();
                 if cur.is_some() { let _ = tx.send(WsClient::Presence { game: cur }); }
                 st.flush_playtime().await;
                 let writer = tokio::spawn(async move {
@@ -68,22 +69,22 @@ pub async fn ws_loop(st: Arc<AppState>) {
                         let Message::Text(t) = m else { continue };
                         let Ok(msg) = serde_json::from_str::<WsServer>(&t) else { continue };
                         match msg {
-                            WsServer::Snapshot { friends } => { *st2.friends.lock().unwrap() = friends.clone(); let _ = st2.app.emit("friends", friends); }
+                            WsServer::Snapshot { friends } => { *st2.friends.lk() = friends.clone(); let _ = st2.app.emit("friends", friends); }
                             WsServer::Presence { user_id, online, game, .. } => {
-                                let list = { let mut f = st2.friends.lock().unwrap(); if let Some(x) = f.iter_mut().find(|x| x.user_id == user_id) { x.online = online; x.game = game; } f.clone() };
+                                let list = { let mut f = st2.friends.lk(); if let Some(x) = f.iter_mut().find(|x| x.user_id == user_id) { x.online = online; x.game = game; } f.clone() };
                                 let _ = st2.app.emit("friends", list);
                             }
                             WsServer::Chat { from, username, text } => { let _ = st2.app.emit("chat", serde_json::json!({"from": from, "username": username, "text": text})); }
                             WsServer::FriendsChanged => {
                                 let _ = st2.app.emit("friend-requests-changed", ());
-                                if let Ok(f) = st2.get::<Vec<Friend>>("/api/friends").await { *st2.friends.lock().unwrap() = f.clone(); let _ = st2.app.emit("friends", f); }
+                                if let Ok(f) = st2.get::<Vec<Friend>>("/api/friends").await { *st2.friends.lk() = f.clone(); let _ = st2.app.emit("friends", f); }
                             }
                         }
                     }
                 };
                 reader.await;
                 writer.abort();
-                *st.ws_tx.lock().unwrap() = None;
+                *st.ws_tx.lk() = None;
             }
             Err(e) => tracing::warn!("ws: {e}"),
         }

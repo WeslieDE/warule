@@ -4944,6 +4944,7 @@ dependencies = [
  "urlencoding",
  "walkdir",
  "warule-proto",
+ "webkit2gtk",
  "x25519-dalek",
  "xz2",
  "zip",

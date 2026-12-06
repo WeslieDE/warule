@@ -1,3 +1,4 @@
+use crate::Lk;
 use crate::{config::*, downloads::Job, AppState};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -34,7 +35,7 @@ pub fn installed() -> Vec<String> {
 pub async fn list(st: &Arc<AppState>) -> RunnersInfo {
     let mut available = fetch(st, "GloriousEggroll/proton-ge-custom", "GE-Proton", |n| n.ends_with(".tar.gz") && n.starts_with("GE-Proton")).await;
     available.extend(fetch(st, "CachyOS/proton-cachyos", "CachyOS", |n| n.ends_with("-x86_64.tar.xz") && !n.contains("v3") && !n.contains("v4") && !n.contains("slr")).await);
-    RunnersInfo { available, installed: installed(), default: st.cfg.lock().unwrap().default_runner.clone() }
+    RunnersInfo { available, installed: installed(), default: st.cfg.lk().default_runner.clone() }
 }
 
 pub async fn install(st: &Arc<AppState>, name: &str, url: &str) -> Result<(), String> {
@@ -48,7 +49,7 @@ pub async fn install(st: &Arc<AppState>, name: &str, url: &str) -> Result<(), St
 pub fn remove(st: &AppState, name: &str) -> Result<(), String> {
     if !safe_component(name) { return Err("ungültiger Name".into()); }
     let _ = std::fs::remove_dir_all(runners_dir().join(name));
-    let mut c = st.cfg.lock().unwrap();
+    let mut c = st.cfg.lk();
     if c.default_runner.as_deref() == Some(name) { c.default_runner = installed().into_iter().next(); c.save(); }
     Ok(())
 }

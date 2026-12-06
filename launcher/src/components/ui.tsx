@@ -72,7 +72,7 @@ export function Lightbox({ images, index, onClose, onIndex }: { images: string[]
     <Modal open={index !== null} onClose={onClose} label="Screenshot-Ansicht">
       {index !== null && (
         <div className="relative">
-          <img src={images[index]} alt={`Screenshot ${index + 1}`} className="max-h-[85vh] max-w-[90vw] rounded-card shadow-card" />
+          <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={images[index]} alt={`Screenshot ${index + 1}`} className="max-h-[85vh] max-w-[90vw] rounded-card shadow-card" />
           <button aria-label="Schließen" onClick={onClose} className="absolute -top-3 -right-3 rounded-full bg-raised p-2 hover:bg-accent"><X size={16} /></button>
           {images.length > 1 && (
             <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs">{index + 1} / {images.length} (Pfeiltasten)</div>

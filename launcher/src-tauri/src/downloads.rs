@@ -1,3 +1,4 @@
+use crate::Lk;
 use crate::{config::*, AppState};
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -26,12 +27,12 @@ pub struct DownloadItem { pub id: String, pub name: String, pub state: DlState, 
 
 impl AppState {
     pub fn dl_items(&self) -> Vec<DownloadItem> {
-        self.downloads.lock().unwrap().iter().map(|d| DownloadItem { id: d.id.clone(), name: d.name.clone(), state: d.state.clone(), received: d.received, total: d.total, speed: d.speed, error: d.error.clone() }).collect()
+        self.downloads.lk().iter().map(|d| DownloadItem { id: d.id.clone(), name: d.name.clone(), state: d.state.clone(), received: d.received, total: d.total, speed: d.speed, error: d.error.clone() }).collect()
     }
     pub fn emit_dl(&self) { let _ = self.app.emit("downloads", self.dl_items()); }
 
     pub fn enqueue(&self, id: String, name: String, job: Job) {
-        let mut d = self.downloads.lock().unwrap();
+        let mut d = self.downloads.lk();
         d.retain(|x| !(x.id == id && matches!(x.state, DlState::Done | DlState::Error | DlState::Cancelled)));
         if d.iter().any(|x| x.id == id) { return; }
         d.push(Dl { id, name, state: DlState::Queued, received: 0, total: 0, speed: 0.0, error: None, job, auto_paused: false, force: false, cancel: false, pause: false });
@@ -40,15 +41,15 @@ impl AppState {
         self.emit_dl();
     }
     pub fn dl_pause(&self, id: &str) {
-        if let Some(d) = self.downloads.lock().unwrap().iter_mut().find(|d| d.id == id) {
+        if let Some(d) = self.downloads.lk().iter_mut().find(|d| d.id == id) {
             d.pause = true; d.auto_paused = false;
             if d.state == DlState::Queued { d.state = DlState::Paused; }
         }
         self.emit_dl();
     }
     pub fn dl_resume(&self, id: &str) {
-        let running = !self.running.lock().unwrap().is_empty();
-        if let Some(d) = self.downloads.lock().unwrap().iter_mut().find(|d| d.id == id) {
+        let running = !self.running.lk().is_empty();
+        if let Some(d) = self.downloads.lk().iter_mut().find(|d| d.id == id) {
             if matches!(d.state, DlState::Paused | DlState::Error) { d.state = DlState::Queued; d.error = None; }
             d.pause = false; d.auto_paused = false; d.force = running;
         }
@@ -57,7 +58,7 @@ impl AppState {
     }
     pub fn dl_cancel(&self, id: &str) {
         {
-            let mut ds = self.downloads.lock().unwrap();
+            let mut ds = self.downloads.lk();
             if let Some(d) = ds.iter_mut().find(|d| d.id == id) {
                 match d.state {
                     DlState::Downloading | DlState::Extracting | DlState::Installing => d.cancel = true,
@@ -70,20 +71,20 @@ impl AppState {
     }
     /// Beim Spielstart: laufende/wartende Downloads automatisch pausieren.
     pub fn pause_all_for_game(&self) {
-        for d in self.downloads.lock().unwrap().iter_mut() {
+        for d in self.downloads.lk().iter_mut() {
             if matches!(d.state, DlState::Downloading | DlState::Queued) && !d.force { d.pause = true; d.auto_paused = true; if d.state == DlState::Queued { d.state = DlState::Paused; } }
         }
         self.emit_dl();
     }
     /// Wenn alle Spiele beendet sind: automatisch pausierte Downloads fortsetzen.
     pub fn resume_auto_paused(&self) {
-        for d in self.downloads.lock().unwrap().iter_mut() {
+        for d in self.downloads.lk().iter_mut() {
             if d.auto_paused && d.state == DlState::Paused { d.state = DlState::Queued; d.pause = false; d.auto_paused = false; }
         }
         self.dl_notify.notify_one();
         self.emit_dl();
     }
-    fn set_dl(&self, id: &str, f: impl FnOnce(&mut Dl)) { if let Some(d) = self.downloads.lock().unwrap().iter_mut().find(|d| d.id == id) { f(d) } }
+    fn set_dl(&self, id: &str, f: impl FnOnce(&mut Dl)) { if let Some(d) = self.downloads.lk().iter_mut().find(|d| d.id == id) { f(d) } }
 }
 
 pub fn part_path(id: &str) -> PathBuf {
@@ -97,13 +98,13 @@ pub async fn worker(st: Arc<AppState>) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            if s2.downloads.lock().unwrap().iter().any(|d| d.state == DlState::Downloading) { s2.emit_dl(); }
+            if s2.downloads.lk().iter().any(|d| d.state == DlState::Downloading) { s2.emit_dl(); }
         }
     });
     loop {
         let next = {
-            let running = !st.running.lock().unwrap().is_empty();
-            let mut ds = st.downloads.lock().unwrap();
+            let running = !st.running.lk().is_empty();
+            let mut ds = st.downloads.lk();
             let pos = ds.iter().position(|d| d.state == DlState::Queued && (!running || d.force));
             pos.map(|i| { ds[i].state = DlState::Downloading; ds[i].pause = false; (ds[i].id.clone(), ds[i].job.clone()) })
         };
@@ -134,13 +135,13 @@ async fn run_job(st: &Arc<AppState>, id: &str, job: &Job) -> Result<Outcome, Str
     let part = part_path(id);
     tokio::fs::create_dir_all(part.parent().unwrap()).await.map_err(|e| e.to_string())?;
     let mut have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
-    let srv = st.cfg.lock().unwrap().server_url.clone().unwrap_or_default();
+    let srv = st.cfg.lk().server_url.clone().unwrap_or_default();
     let auth = with_auth && url.starts_with(&srv);
     let mut resp = None;
     for attempt in 0..2 {
         let mut rb = st.http.get(&url);
         if have > 0 { rb = rb.header("Range", format!("bytes={have}-")); }
-        if auth { if let Some(t) = st.cfg.lock().unwrap().access_token.clone() { rb = rb.bearer_auth(t); } }
+        if auth { if let Some(t) = st.cfg.lk().access_token.clone() { rb = rb.bearer_auth(t); } }
         let r = rb.send().await.map_err(|e| e.to_string())?;
         if r.status() == reqwest::StatusCode::UNAUTHORIZED && auth && attempt == 0 { st.refresh().await?; continue; }
         if r.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE { have = 0; let _ = tokio::fs::remove_file(&part).await; continue; }
@@ -160,10 +161,10 @@ async fn run_job(st: &Arc<AppState>, id: &str, job: &Job) -> Result<Outcome, Str
         let chunk = chunk.map_err(|e| e.to_string())?;
         f.write_all(&chunk).await.map_err(|e| e.to_string())?;
         received += chunk.len() as u64; win_bytes += chunk.len() as u64;
-        let running = !st.running.lock().unwrap().is_empty();
+        let running = !st.running.lk().is_empty();
         let (cancel, pause) = {
-            let mut ds = st.downloads.lock().unwrap();
-            let d = ds.iter_mut().find(|d| d.id == id).unwrap();
+            let mut ds = st.downloads.lk();
+            let Some(d) = ds.iter_mut().find(|d| d.id == id) else { return Ok(Outcome::Cancelled) };
             d.received = received;
             if win_start.elapsed() >= Duration::from_secs(1) { d.speed = win_bytes as f64 / win_start.elapsed().as_secs_f64(); win_start = Instant::now(); win_bytes = 0; }
             if running && !d.force && !d.pause { d.pause = true; d.auto_paused = true; }
@@ -194,7 +195,7 @@ async fn run_job(st: &Arc<AppState>, id: &str, job: &Job) -> Result<Outcome, Str
             let (p, n, u) = (part.clone(), name.clone(), url.clone());
             tokio::task::spawn_blocking(move || extract_tar(&p, &runners_dir().join(&n), &u)).await.map_err(|e| e.to_string())??;
             let _ = tokio::fs::remove_file(&part).await;
-            let mut c = st.cfg.lock().unwrap();
+            let mut c = st.cfg.lk();
             if c.default_runner.is_none() { c.default_runner = Some(name.clone()); c.save(); }
         }
     }

@@ -25,7 +25,7 @@ export default function Login() {
 
   return (
     <div className="relative grid h-full grid-cols-[1.2fr_1fr] overflow-hidden">
-      <img src={defaultBg} alt="" className="absolute inset-0 h-full w-full object-cover" />
+      <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={defaultBg} alt="" className="absolute inset-0 h-full w-full object-cover" />
       <div className="absolute inset-0 bg-gradient-to-r from-base/80 via-base/40 to-base/70" />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_20%_80%,rgba(47,107,255,.22),transparent_55%)]" />
       <section className="relative flex flex-col justify-end p-14">

@@ -1,4 +1,5 @@
 //! WireGuard: vollautomatisch – Schlüssel erzeugen, beim Server anmelden, Tunnel hochfahren.
+use crate::Lk;
 use crate::{config::*, AppState};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::sync::Arc;
@@ -14,8 +15,8 @@ pub async fn ensure(st: Arc<AppState>) {
 }
 
 async fn ensure_inner(st: &Arc<AppState>) -> Result<(), String> {
-    if st.cfg.lock().unwrap().access_token.is_none() { return Ok(()); }
-    let have = st.cfg.lock().unwrap().wg.clone();
+    if st.cfg.lk().access_token.is_none() { return Ok(()); }
+    let have = st.cfg.lk().wg.clone();
     let wg = match have {
         Some(w) => w,
         None => {
@@ -28,7 +29,7 @@ async fn ensure_inner(st: &Arc<AppState>) -> Result<(), String> {
                 r.json().await.map_err(|e| e.to_string())?
             };
             let w = WgLocal { private_key: private, address: cfg.address, server_public_key: cfg.server_public_key, endpoint: cfg.endpoint, allowed_ips: cfg.allowed_ips };
-            let mut c = st.cfg.lock().unwrap(); c.wg = Some(w.clone()); c.save();
+            let mut c = st.cfg.lk(); c.wg = Some(w.clone()); c.save();
             w
         }
     };
@@ -43,6 +44,38 @@ async fn ensure_inner(st: &Arc<AppState>) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
+fn which(n: &str) -> bool { std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(n).is_file())).unwrap_or(false) }
+
+/// wg-quick: System-Version bevorzugen, sonst die im AppImage mitgelieferte (nach ~/.local/warule/bin kopiert, damit root sie lesen kann).
+#[cfg(not(windows))]
+fn quick() -> (String, String) {
+    let path = std::env::var("PATH").unwrap_or_default();
+    if which("wg-quick") && which("wg") { return ("wg-quick".into(), path); }
+    if let Ok(appdir) = std::env::var("APPDIR") {
+        let (src, dst) = (std::path::Path::new(&appdir).join("usr/bin"), base_dir().join("bin"));
+        let _ = std::fs::create_dir_all(&dst);
+        for n in ["wg", "wg-quick"] {
+            if std::fs::copy(src.join(n), dst.join(n)).is_ok() {
+                #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(dst.join(n), std::fs::Permissions::from_mode(0o755)); }
+            }
+        }
+        if dst.join("wg-quick").exists() { return (dst.join("wg-quick").to_string_lossy().into(), format!("{}:{path}", dst.display())); }
+    }
+    ("wg-quick".into(), path)
+}
+
+#[cfg(not(windows))]
+async fn quick_run(action: &str, conf: &std::path::Path) -> bool {
+    let (bin, path) = quick();
+    for elevate in [false, true] {
+        let mut c = if elevate { let mut c = tokio::process::Command::new("pkexec"); c.arg("env"); c } else { tokio::process::Command::new("env") };
+        let o = c.arg(format!("PATH={path}")).arg(&bin).arg(action).arg(conf).output().await;
+        if matches!(&o, Ok(o) if o.status.success()) { return true; }
+    }
+    false
+}
+
+#[cfg(not(windows))]
 async fn up(p: &std::path::Path) -> Result<(), String> {
     // wg-quick erwartet <ifname>.conf
     let dir = base_dir().join("wg");
@@ -50,13 +83,7 @@ async fn up(p: &std::path::Path) -> Result<(), String> {
     let target = dir.join(format!("{TUNNEL}.conf"));
     std::fs::copy(p, &target).map_err(|e| e.to_string())?;
     if tokio::process::Command::new("ip").args(["link", "show", TUNNEL]).output().await.map(|o| o.status.success()).unwrap_or(false) { return Ok(()); }
-    for prog in [vec!["wg-quick"], vec!["pkexec", "wg-quick"]] {
-        let mut c = tokio::process::Command::new(prog[0]);
-        for a in &prog[1..] { c.arg(a); }
-        let st = c.arg("up").arg(&target).output().await;
-        if matches!(&st, Ok(o) if o.status.success()) { return Ok(()); }
-    }
-    Err("Tunnel konnte nicht gestartet werden (wg-quick/pkexec benötigt)".into())
+    if quick_run("up", &target).await { Ok(()) } else { Err("Tunnel konnte nicht gestartet werden (Root-Rechte/pkexec benötigt)".into()) }
 }
 #[cfg(windows)]
 async fn up(p: &std::path::Path) -> Result<(), String> {
@@ -70,14 +97,7 @@ async fn up(p: &std::path::Path) -> Result<(), String> {
 
 pub async fn down() {
     #[cfg(not(windows))]
-    {
-        let t = base_dir().join("wg").join(format!("{TUNNEL}.conf"));
-        for prog in [vec!["wg-quick"], vec!["pkexec", "wg-quick"]] {
-            let mut c = tokio::process::Command::new(prog[0]);
-            for a in &prog[1..] { c.arg(a); }
-            if matches!(c.arg("down").arg(&t).output().await, Ok(o) if o.status.success()) { return; }
-        }
-    }
+    { let t = base_dir().join("wg").join(format!("{TUNNEL}.conf")); quick_run("down", &t).await; }
     #[cfg(windows)]
     { let _ = tokio::process::Command::new("wireguard.exe").arg("/uninstalltunnelservice").arg(TUNNEL).output().await; }
 }

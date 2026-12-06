@@ -1,3 +1,4 @@
+use crate::Lk;
 use crate::{config::*, downloads::{extract_zip, Job}, AppState};
 use serde::Serialize;
 use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc};
@@ -12,12 +13,12 @@ pub const IS_LINUX: bool = cfg!(target_os = "linux");
 impl AppState {
     pub async fn games(&self) -> Result<Vec<GameMeta>, String> {
         match self.get::<Vec<GameMeta>>("/api/games").await {
-            Ok(g) => { *self.games_cache.lock().unwrap() = g.clone(); Ok(g) }
-            Err(e) => { let c = self.games_cache.lock().unwrap().clone(); if c.is_empty() { Err(e) } else { Ok(c) } }
+            Ok(g) => { *self.games_cache.lk() = g.clone(); Ok(g) }
+            Err(e) => { let c = self.games_cache.lk().clone(); if c.is_empty() { Err(e) } else { Ok(c) } }
         }
     }
     pub fn list_installed(&self) -> Vec<InstalledGame> {
-        let c = self.cfg.lock().unwrap();
+        let c = self.cfg.lk();
         c.installed.iter().filter(|g| g.dependency.is_none()).map(|g| InstalledGame {
             id: g.id.clone(), version: g.version.clone(), installed_at: g.installed_at, path: g.path.clone(),
             dlcs: c.installed.iter().filter(|d| d.dependency.as_deref() == Some(&g.id)).map(|d| d.id.clone()).collect(),
@@ -39,12 +40,12 @@ pub async fn install(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let games = st.games().await?;
     let meta = games.iter().find(|g| g.id == id).cloned().ok_or("Spiel nicht gefunden")?;
     if !safe_component(&meta.id) { return Err("ungültige GameID".into()); }
-    let base = st.cfg.lock().unwrap().games_dir();
+    let base = st.cfg.lk().games_dir();
     let target = match (&meta.kind, &meta.dependency) {
         (GameKind::Dlc, Some(dep)) => {
             if !safe_component(dep) { return Err("ungültige Abhängigkeit".into()); }
-            let installed = st.cfg.lock().unwrap().installed.iter().any(|g| &g.id == dep);
-            let queued = st.downloads.lock().unwrap().iter().any(|d| &d.id == dep && !matches!(d.state, crate::downloads::DlState::Error | crate::downloads::DlState::Cancelled));
+            let installed = st.cfg.lk().installed.iter().any(|g| &g.id == dep);
+            let queued = st.downloads.lk().iter().any(|d| &d.id == dep && !matches!(d.state, crate::downloads::DlState::Error | crate::downloads::DlState::Cancelled));
             if !installed && !queued { Box::pin(install(st, dep)).await?; }
             let sub: PathBuf = meta.install_subdir.split('/').filter(|s| !s.is_empty() && *s != "." && *s != ".." ).collect();
             base.join(dep).join(sub)
@@ -64,7 +65,7 @@ pub async fn finish_install(st: &Arc<AppState>, meta: &GameMeta, target: &Path, 
             if let Err(e) = run_proton(st, &meta.id, "cmd.exe", &["/c", "install.cmd"], target).await { tracing::warn!("install.cmd: {e}"); }
         }
     }
-    let mut c = st.cfg.lock().unwrap();
+    let mut c = st.cfg.lk();
     c.installed.retain(|g| g.id != meta.id);
     c.installed.push(Installed {
         id: meta.id.clone(), name: meta.name.clone(), version: meta.version.clone(), installed_at: now(),
@@ -83,9 +84,9 @@ async fn run_hidden_cmd(script: &Path, cwd: &Path) {
 }
 
 pub fn uninstall(st: &AppState, id: &str) -> Result<(), String> {
-    let mut c = st.cfg.lock().unwrap();
+    let mut c = st.cfg.lk();
     let Some(g) = c.installed.iter().find(|g| g.id == id).cloned() else { return Err("nicht installiert".into()) };
-    if st.running.lock().unwrap().contains_key(id) { return Err("Spiel läuft noch".into()); }
+    if st.running.lk().contains_key(id) { return Err("Spiel läuft noch".into()); }
     let mut remove = vec![g.clone()];
     if g.dependency.is_none() { remove.extend(c.installed.iter().filter(|d| d.dependency.as_deref() == Some(id)).cloned()); }
     let games_dir = c.games_dir();
@@ -146,7 +147,7 @@ async fn sync_down(st: &Arc<AppState>, g: &Installed) {
     let Some(dir) = save_dir(st, g) else { return };
     let info: Option<warule_proto::SaveInfo> = st.get(&format!("/api/saves/{}", g.id)).await.ok().flatten();
     let Some(info) = info else { return };
-    let known = st.cfg.lock().unwrap().save_hash.get(&g.id).cloned();
+    let known = st.cfg.lk().save_hash.get(&g.id).cloned();
     if known.as_deref() == Some(&info.hash) { return; }
     if dir.exists() && newest_mtime(&dir) > info.updated_at { return; } // lokal neuer
     let id = g.id.clone();
@@ -159,7 +160,7 @@ async fn sync_down(st: &Arc<AppState>, g: &Installed) {
     let ok = tokio::task::spawn_blocking(move || extract_zip(&t, &d)).await.map(|r| r.is_ok()).unwrap_or(false);
     let _ = std::fs::remove_file(&tmp);
     if ok {
-        let mut c = st.cfg.lock().unwrap();
+        let mut c = st.cfg.lk();
         if let Some(h) = dir_hash(&dir) { c.save_hash.insert(format!("{}#dir", g.id), format!("dir:{h}")); }
         c.save_hash.insert(g.id.clone(), info.hash);
         c.save();
@@ -186,14 +187,14 @@ async fn sync_up(st: &Arc<AppState>, g: &Installed) {
     let d2 = dir.clone();
     let Ok(Some(h)) = tokio::task::spawn_blocking(move || dir_hash(&d2)).await else { return };
     let marker = format!("dir:{h}");
-    if st.cfg.lock().unwrap().save_hash.get(&format!("{}#dir", g.id)) == Some(&marker) { return; }
+    if st.cfg.lk().save_hash.get(&format!("{}#dir", g.id)) == Some(&marker) { return; }
     let d3 = dir.clone();
     let Ok(Ok(data)) = tokio::task::spawn_blocking(move || zip_dir(&d3)).await else { return };
     let id = g.id.clone();
     let res = st.send(move |c, s| c.put(format!("{s}/api/saves/{id}/archive")).body(data.clone())).await;
     if let Ok(r) = res {
         if let Ok(info) = r.json::<warule_proto::SaveInfo>().await {
-            let mut c = st.cfg.lock().unwrap();
+            let mut c = st.cfg.lk();
             c.save_hash.insert(g.id.clone(), info.hash);
             c.save_hash.insert(format!("{}#dir", g.id), marker);
             c.save();
@@ -203,7 +204,7 @@ async fn sync_up(st: &Arc<AppState>, g: &Installed) {
 
 // ---------- Starten ----------
 fn runner_path(st: &AppState) -> Result<PathBuf, String> {
-    let name = st.cfg.lock().unwrap().default_runner.clone().or_else(|| crate::runners::installed().into_iter().next())
+    let name = st.cfg.lk().default_runner.clone().or_else(|| crate::runners::installed().into_iter().next())
         .ok_or("Kein Proton-Runner installiert – bitte im Runner-Manager einen installieren")?;
     if !safe_component(&name) { return Err("ungültiger Runner".into()); }
     Ok(runners_dir().join(name))
@@ -237,8 +238,8 @@ async fn run_proton(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: &Pat
 }
 
 pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
-    let g = st.cfg.lock().unwrap().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or("Spiel ist nicht installiert")?;
-    if st.running.lock().unwrap().contains_key(id) { return Err("Spiel läuft bereits".into()); }
+    let g = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or("Spiel ist nicht installiert")?;
+    if st.running.lk().contains_key(id) { return Err("Spiel läuft bereits".into()); }
     let dir = PathBuf::from(&g.path);
     let exe_rel: PathBuf = g.exe.replace('\\', "/").split('/').filter(|s| !s.is_empty() && *s != ".." && *s != ".").collect();
     let exe = dir.join(&exe_rel);
@@ -252,7 +253,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     sync_down(st, &g).await;
     cmd.stdin(Stdio::null());
     let mut child = cmd.spawn().map_err(|e| format!("Start fehlgeschlagen: {e}"))?;
-    st.running.lock().unwrap().insert(id.to_string(), ());
+    st.running.lk().insert(id.to_string(), ());
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     let _ = st.app.emit("games-changed", ());
@@ -261,16 +262,16 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         let started = std::time::Instant::now();
         let _ = child.wait().await;
         let secs = started.elapsed().as_secs() as i64;
-        st2.running.lock().unwrap().remove(&g.id);
+        st2.running.lk().remove(&g.id);
         sync_up(&st2, &g).await;
         {
-            let mut c = st2.cfg.lock().unwrap();
+            let mut c = st2.cfg.lk();
             *c.playtime.entry(g.id.clone()).or_insert(0) += secs;
             if secs > 0 { c.pending_playtime.push((g.id.clone(), secs)); }
             c.save();
         }
         st2.flush_playtime().await;
-        let empty = st2.running.lock().unwrap().is_empty();
+        let empty = st2.running.lk().is_empty();
         if empty { st2.set_presence(None, None); st2.resume_auto_paused(); }
         let _ = st2.app.emit("games-changed", ());
     });
@@ -279,12 +280,12 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
 
 impl AppState {
     pub async fn flush_playtime(&self) {
-        let pending = self.cfg.lock().unwrap().pending_playtime.clone();
+        let pending = self.cfg.lk().pending_playtime.clone();
         let mut left = vec![];
         for (g, s) in pending {
             if self.call(reqwest::Method::POST, "/api/playtime", Some(&PlaytimeReport { game_id: g.clone(), seconds: s })).await.is_err() { left.push((g, s)); }
         }
-        let mut c = self.cfg.lock().unwrap();
+        let mut c = self.cfg.lk();
         c.pending_playtime = left;
         c.save();
     }

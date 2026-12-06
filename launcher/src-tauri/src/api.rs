@@ -1,3 +1,4 @@
+use crate::Lk;
 use crate::{config::Config, AppState};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{de::DeserializeOwned, Serialize};
@@ -6,14 +7,14 @@ use warule_proto::TokenResponse;
 
 impl AppState {
     pub fn server(&self) -> Result<String, String> {
-        self.cfg.lock().unwrap().server_url.clone().ok_or_else(|| "Kein Server konfiguriert".to_string())
+        self.cfg.lk().server_url.clone().ok_or_else(|| "Kein Server konfiguriert".to_string())
     }
-    fn token(&self) -> Option<String> { self.cfg.lock().unwrap().access_token.clone() }
+    fn token(&self) -> Option<String> { self.cfg.lk().access_token.clone() }
 
     pub async fn refresh(&self) -> Result<(), String> {
         let _g = self.refresh_lock.lock().await;
         let (srv, rt) = {
-            let c = self.cfg.lock().unwrap();
+            let c = self.cfg.lk();
             (c.server_url.clone(), c.refresh_token.clone())
         };
         let (srv, rt) = (srv.ok_or("kein Server")?, rt.ok_or("nicht angemeldet")?);
@@ -28,7 +29,7 @@ impl AppState {
         Ok(())
     }
     pub fn store_tokens(&self, t: &TokenResponse) {
-        let mut c = self.cfg.lock().unwrap();
+        let mut c = self.cfg.lk();
         c.access_token = Some(t.access_token.clone());
         c.refresh_token = Some(t.refresh_token.clone());
         c.username = Some(t.username.clone());
@@ -36,7 +37,7 @@ impl AppState {
         c.save();
     }
     pub fn clear_session(&self) {
-        let mut c = self.cfg.lock().unwrap();
+        let mut c = self.cfg.lk();
         c.access_token = None; c.refresh_token = None; c.username = None; c.is_admin = false;
         c.save();
     }
@@ -48,7 +49,7 @@ impl AppState {
             let mut rb = build(&self.http, &srv);
             if let Some(t) = self.token() { rb = rb.bearer_auth(t); }
             let r = rb.send().await.map_err(|e| format!("Server nicht erreichbar: {e}"))?;
-            if r.status() == StatusCode::UNAUTHORIZED && attempt == 0 && self.cfg.lock().unwrap().refresh_token.is_some() {
+            if r.status() == StatusCode::UNAUTHORIZED && attempt == 0 && self.cfg.lk().refresh_token.is_some() {
                 self.refresh().await?;
                 continue;
             }

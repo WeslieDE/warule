@@ -10,12 +10,14 @@ import Friends from "./pages/Friends";
 import Downloads from "./pages/Downloads";
 import Runners from "./pages/Runners";
 import Settings from "./pages/Settings";
+import Toaster from "./components/Toaster";
+import ErrorBoundary from "./components/ErrorBoundary";
 import defaultBg from "./assets/bg-default.jpg";
 
 export default function App() {
-  const { app, ready, nav, bg } = useApp();
+  const { app, ready, nav, bg, go } = useApp();
   if (!ready) return <div className="grid h-full place-items-center"><Spinner className="text-accent" /></div>;
-  if (!app?.logged_in) return <Login />;
+  if (!app?.logged_in) return <><Login /><Toaster /></>;
 
   const key = nav.gameId ? `game:${nav.gameId}` : nav.page;
   let page;
@@ -32,14 +34,15 @@ export default function App() {
       <img key={bg ?? "default"} src={bg ?? defaultBg} alt="" className="pointer-events-none absolute inset-0 h-full w-full animate-[fadein_.5s_ease] object-cover" />
       <div className={`pointer-events-none absolute inset-0 bg-gradient-to-r from-base ${bg ? "via-base/85 to-base/55" : "via-base/55 to-base/10"}`} />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-base via-transparent to-base/40" />
-      <Sidebar />
+      <ErrorBoundary onBack={() => go("store")}><Sidebar /></ErrorBoundary>
       <main className="relative z-0 min-w-0 flex-1">
         <AnimatePresence mode="wait">
           <motion.div key={key} className="h-full" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-            {page}
+            <ErrorBoundary key={key} onBack={() => go("store")}>{page}</ErrorBoundary>
           </motion.div>
         </AnimatePresence>
       </main>
+      <Toaster />
     </div>
   );
 }

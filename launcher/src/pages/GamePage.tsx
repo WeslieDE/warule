@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Download, Play, Heart, Trash2, Monitor, Terminal, Clock, Users, Loader2 } from "lucide-react";
+import { ArrowLeft, PlayCircle, Download, Play, Heart, Trash2, Monitor, Terminal, Clock, Users, Loader2 } from "lucide-react";
 import { api, errMsg } from "../lib/api";
 import { ACTIVE_STATES, useApp } from "../lib/store";
 import type { GameStats } from "../lib/types";
 import { fmtBytes, fmtPlaytime } from "../lib/format";
+import { reportError } from "../components/Toaster";
 import { ConfirmDialog, ErrorBox, Lightbox, ProgressBar } from "../components/ui";
 
 export default function GamePage({ id }: { id: string }) {
@@ -14,6 +15,8 @@ export default function GamePage({ id }: { id: string }) {
   const [shot, setShot] = useState<number | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [trailer, setTrailer] = useState(false);
+  useEffect(() => setTrailer(false), [id]);
 
   useEffect(() => { setBg(game?.background_url ?? null); return () => setBg(null); }, [game?.background_url, setBg]);
   useEffect(() => {
@@ -77,7 +80,17 @@ export default function GamePage({ id }: { id: string }) {
       <div className="mt-10 grid gap-6 xl:grid-cols-[1fr_20rem]">
         <div className="space-y-6 min-w-0">
           {game.trailer_url && (
-            <section className="card overflow-hidden"><video controls preload="metadata" src={game.trailer_url} className="aspect-video w-full bg-black" aria-label="Trailer" /></section>
+            <section className="card overflow-hidden">
+              {trailer
+                ? <video controls autoPlay preload="auto" src={game.trailer_url} onError={() => { setTrailer(false); reportError("Trailer konnte nicht abgespielt werden."); }} className="aspect-video w-full bg-black" aria-label="Trailer" />
+                : (
+                  <button onClick={() => setTrailer(true)} aria-label="Trailer abspielen" className="group relative block aspect-video w-full bg-black">
+                    {game.background_url && <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={game.background_url} alt="" className="absolute inset-0 h-full w-full object-cover opacity-70 transition group-hover:opacity-90" />}
+                    <span className="absolute inset-0 grid place-items-center"><PlayCircle size={64} className="text-white drop-shadow-lg transition group-hover:scale-110" /></span>
+                    <span className="absolute bottom-3 left-4 text-sm font-semibold text-white drop-shadow">Trailer abspielen</span>
+                  </button>
+                )}
+            </section>
           )}
           {game.screenshots.length > 0 && (
             <section>
@@ -85,7 +98,7 @@ export default function GamePage({ id }: { id: string }) {
               <div className="grid grid-cols-[repeat(auto-fill,minmax(12rem,1fr))] gap-3">
                 {game.screenshots.map((s, i) => (
                   <button key={s} onClick={() => setShot(i)} aria-label={`Screenshot ${i + 1} vergrößern`} className="overflow-hidden rounded-card border border-white/5 hover:border-accent/60">
-                    <img src={s} alt="" loading="lazy" className="aspect-video w-full object-cover transition hover:scale-105" />
+                    <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={s} alt="" loading="lazy" className="aspect-video w-full object-cover transition hover:scale-105" />
                   </button>
                 ))}
               </div>

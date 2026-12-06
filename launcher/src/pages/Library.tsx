@@ -36,7 +36,7 @@ export default function Library() {
               return (
                 <li key={i.id}>
                   <button onClick={() => setSel(i.id)} aria-current={on} className={`flex w-full items-center gap-3 rounded-ctl p-2 text-left text-sm transition ${on ? "bg-accent/20 text-white ring-1 ring-accent/50" : "text-slate-300 hover:bg-white/5"}`}>
-                    <span className="h-9 w-14 shrink-0 overflow-hidden rounded-lg bg-raised">{g?.background_url && <img src={g.background_url} alt="" className="h-full w-full object-cover" />}</span>
+                    <span className="h-9 w-14 shrink-0 overflow-hidden rounded-lg bg-raised">{g?.background_url && <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={g.background_url} alt="" className="h-full w-full object-cover" />}</span>
                     <span className="truncate font-semibold">{g?.name ?? i.id}</span>
                   </button>
                 </li>

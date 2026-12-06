@@ -11,6 +11,34 @@ use tauri::{AppHandle, Manager, State};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener, sync::mpsc::UnboundedSender};
 use warule_proto::*;
 
+/// Mutex-Zugriff, der Poisoning ignoriert (ein Panic in einem Thread darf nicht alles andere lahmlegen).
+pub trait Lk<T> { fn lk(&self) -> std::sync::MutexGuard<'_, T>; }
+impl<T> Lk<T> for Mutex<T> { fn lk(&self) -> std::sync::MutexGuard<'_, T> { self.lock().unwrap_or_else(|e| e.into_inner()) } }
+
+/// Schreibt eine Zeile in die Logdatei (logs/launcher.log); Fehler dabei werden ignoriert.
+pub fn log(msg: &str) {
+    use std::io::Write;
+    let dir = base_dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("launcher.log")) {
+        let _ = writeln!(f, "[{}] {}", now(), msg);
+    }
+    eprintln!("{msg}");
+}
+
+/// Startet eine Dauer-Aufgabe und startet sie bei Panic automatisch neu.
+fn supervised<F, Fut>(name: &'static str, f: F)
+where F: Fn() -> Fut + Send + Sync + 'static, Fut: std::future::Future<Output = ()> + Send + 'static {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match tauri::async_runtime::spawn(f()).await {
+                Ok(()) => break,
+                Err(e) => { log(&format!("Task '{name}' abgestürzt: {e} – Neustart")); tokio::time::sleep(std::time::Duration::from_secs(1)).await; }
+            }
+        }
+    });
+}
+
 pub struct AppState {
     pub app: AppHandle,
     pub cfg: Mutex<Config>,
@@ -32,7 +60,7 @@ type R<T> = Result<T, String>;
 struct AppInfo { server_url: Option<String>, logged_in: bool, username: Option<String>, is_admin: bool, os: &'static str, portable: bool, install_dir: String, discord_enabled: bool, version: &'static str }
 
 fn info(st: &AppState) -> AppInfo {
-    let c = st.cfg.lock().unwrap();
+    let c = st.cfg.lk();
     AppInfo { server_url: c.server_url.clone(), logged_in: c.access_token.is_some(), username: c.username.clone(), is_admin: c.is_admin,
         os: if cfg!(windows) { "windows" } else { "linux" }, portable: portable(), install_dir: c.games_dir().to_string_lossy().into(),
         discord_enabled: c.discord_enabled, version: env!("CARGO_PKG_VERSION") }
@@ -42,7 +70,7 @@ fn info(st: &AppState) -> AppInfo {
 #[tauri::command] fn set_server_url(st: S, url: String) -> R<()> {
     let u = url.trim().trim_end_matches('/').to_string();
     if !(u.starts_with("http://") || u.starts_with("https://")) { return Err("URL muss mit http:// oder https:// beginnen".into()); }
-    let mut c = st.cfg.lock().unwrap();
+    let mut c = st.cfg.lk();
     if c.server_url.as_deref() != Some(&u) { c.access_token = None; c.refresh_token = None; c.username = None; c.wg = None; }
     c.server_url = Some(u); c.save(); Ok(())
 }
@@ -81,17 +109,17 @@ async fn login(st: S<'_>) -> R<AppInfo> {
 #[tauri::command]
 async fn logout(st: S<'_>) -> R<()> {
     let st = st.inner().clone();
-    let (srv, tok) = { let c = st.cfg.lock().unwrap(); (c.server_url.clone(), c.access_token.clone()) };
+    let (srv, tok) = { let c = st.cfg.lk(); (c.server_url.clone(), c.access_token.clone()) };
     if let (Some(s), Some(t)) = (srv, tok) { let _ = st.http.post(format!("{s}/oauth/revoke")).json(&serde_json::json!({"token": t})).send().await; }
     st.clear_session();
     wg::down().await;
     Ok(())
 }
 #[tauri::command] fn set_install_dir(st: S, path: String) -> R<()> {
-    if !st.cfg.lock().unwrap().installed.is_empty() { return Err("Es sind bereits Spiele installiert – bitte zuerst deinstallieren".into()); }
-    let mut c = st.cfg.lock().unwrap(); c.install_dir = Some(path); c.save(); Ok(())
+    if !st.cfg.lk().installed.is_empty() { return Err("Es sind bereits Spiele installiert – bitte zuerst deinstallieren".into()); }
+    let mut c = st.cfg.lk(); c.install_dir = Some(path); c.save(); Ok(())
 }
-#[tauri::command] fn set_discord_enabled(st: S, enabled: bool) { let mut c = st.cfg.lock().unwrap(); c.discord_enabled = enabled; c.save(); }
+#[tauri::command] fn set_discord_enabled(st: S, enabled: bool) { let mut c = st.cfg.lk(); c.discord_enabled = enabled; c.save(); }
 
 #[tauri::command] async fn list_games(st: S<'_>) -> R<Vec<GameMeta>> { st.games().await }
 #[tauri::command] async fn game_stats(st: S<'_>, id: String) -> R<GameStats> { st.get(&format!("/api/games/{}/stats", enc(&id))).await }
@@ -105,7 +133,7 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
 #[tauri::command] async fn launch_game(st: S<'_>, id: String) -> R<()> { games::launch(st.inner(), &id).await }
-#[tauri::command] fn running_games(st: S) -> Vec<String> { st.running.lock().unwrap().keys().cloned().collect() }
+#[tauri::command] fn running_games(st: S) -> Vec<String> { st.running.lk().keys().cloned().collect() }
 
 #[tauri::command] fn list_downloads(st: S) -> Vec<downloads::DownloadItem> { st.dl_items() }
 #[tauri::command] fn pause_download(st: S, id: String) { st.dl_pause(&id) }
@@ -113,10 +141,10 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] fn cancel_download(st: S, id: String) { st.dl_cancel(&id) }
 
 #[tauri::command] async fn friends(st: S<'_>) -> R<Vec<Friend>> {
-    let cached = st.friends.lock().unwrap().clone();
+    let cached = st.friends.lk().clone();
     if !cached.is_empty() { return Ok(cached); }
     let f: Vec<Friend> = st.get("/api/friends").await?;
-    *st.friends.lock().unwrap() = f.clone(); Ok(f)
+    *st.friends.lk() = f.clone(); Ok(f)
 }
 #[tauri::command] async fn friend_requests(st: S<'_>) -> R<Vec<FriendRequest>> { st.get("/api/friends/requests").await }
 #[tauri::command] async fn friend_add(st: S<'_>, username: String) -> R<()> { st.simple(Method::POST, &format!("/api/friends/add/{}", enc(&username))).await }
@@ -124,7 +152,7 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] async fn friend_remove(st: S<'_>, user_id: i64) -> R<()> { st.simple(Method::DELETE, &format!("/api/friends/{user_id}")).await }
 #[tauri::command] async fn friend_games(st: S<'_>, user_id: i64) -> R<Vec<(String, i64)>> { st.get(&format!("/api/friends/{user_id}/games")).await }
 #[tauri::command] fn send_chat(st: S, to: i64, text: String) -> R<()> {
-    st.ws_tx.lock().unwrap().as_ref().ok_or("Nicht verbunden")?.send(WsClient::Chat { to, text }).map_err(|e| e.to_string())
+    st.ws_tx.lk().as_ref().ok_or("Nicht verbunden")?.send(WsClient::Chat { to, text }).map_err(|e| e.to_string())
 }
 
 #[tauri::command] async fn list_runners(st: S<'_>) -> R<runners::RunnersInfo> { Ok(runners::list(st.inner()).await) }
@@ -132,11 +160,12 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] fn remove_runner(st: S, name: String) -> R<()> { runners::remove(&st, &name) }
 #[tauri::command] fn set_default_runner(st: S, name: String) -> R<()> {
     if !safe_component(&name) { return Err("ungültig".into()); }
-    let mut c = st.cfg.lock().unwrap(); c.default_runner = Some(name); c.save(); Ok(())
+    let mut c = st.cfg.lk(); c.default_runner = Some(name); c.save(); Ok(())
 }
 
 pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
+    std::panic::set_hook(Box::new(|info| log(&format!("PANIC: {info}"))));
     tauri::Builder::default()
         .setup(|app| {
             let st = Arc::new(AppState {
@@ -146,9 +175,20 @@ pub fn run() {
                 ws_tx: Default::default(), presence: Default::default(), friends: Default::default(), games_cache: Default::default(), discord: Default::default(),
             });
             app.manage(st.clone());
-            tauri::async_runtime::spawn(downloads::worker(st.clone()));
-            tauri::async_runtime::spawn(social::ws_loop(st.clone()));
+            { let s = st.clone(); supervised("downloads", move || downloads::worker(s.clone())); }
+            { let s = st.clone(); supervised("websocket", move || social::ws_loop(s.clone())); }
             tauri::async_runtime::spawn(wg::ensure(st.clone()));
+            // Stürzt der WebKit-Prozess ab (z.B. Medien-Plugin fehlt), Seite neu laden statt das Programm zu beenden.
+            #[cfg(target_os = "linux")]
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.with_webview(|wv| {
+                    use webkit2gtk::WebViewExt;
+                    wv.inner().connect_web_process_terminated(|v, reason| {
+                        log(&format!("WebKit-Prozess beendet ({reason:?}) – lade Oberfläche neu"));
+                        v.reload();
+                    });
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
