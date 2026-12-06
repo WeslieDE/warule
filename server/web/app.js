@@ -99,7 +99,12 @@ async function gamesTab(){
     <label>Beschreibung</label><textarea name="description" rows="4"></textarea>
     <div class="grid2"><div><label>Hintergrundbild</label><input type="file" name="background" accept="image/*"></div><div><label>Trailer (mp4/webm)</label><input type="file" name="trailer" accept="video/mp4,video/webm"></div>
     <div><label>Vorschaubilder (mehrere, ersetzt bestehende)</label><input type="file" name="screenshots" accept="image/*" multiple></div><div></div>
-    <div><label>ZIP Windows</label><input type="file" name="zip_windows" accept=".zip"></div><div><label>ZIP Linux</label><input type="file" name="zip_linux" accept=".zip"></div></div>
+    <div><label>ZIP Windows (Upload)</label><input type="file" name="zip_windows" accept=".zip"></div><div><label>ZIP Linux (Upload)</label><input type="file" name="zip_linux" accept=".zip"></div></div>
+    <h3 style="margin-top:1.2rem">Oder externe ZIP-URL (z.B. S3/Mega)</h3>
+    <p class="msg" style="margin:.2rem 0 0;color:var(--dim)">Direkter http(s)-Link, der Range-Requests unterstützt. Ein Upload ersetzt die URL und umgekehrt. SHA-256 und Größe sind optional (ohne SHA-256 wird der Download nicht geprüft).</p>
+    <div class="grid2"><div><label>ZIP-URL Windows</label><input name="url_zip_windows" type="url" placeholder="https://…"></div><div><label>ZIP-URL Linux</label><input name="url_zip_linux" type="url" placeholder="https://…"></div>
+    <div><label>SHA-256 Windows (optional)</label><input name="sha256_windows" maxlength="64"></div><div><label>SHA-256 Linux (optional)</label><input name="sha256_linux" maxlength="64"></div>
+    <div><label>Größe Windows in Bytes (optional)</label><input name="size_windows" inputmode="numeric"></div><div><label>Größe Linux in Bytes (optional)</label><input name="size_linux" inputmode="numeric"></div></div>
     <div class="row" style="margin-top:1rem"><button>Speichern</button></div><div class="bar"><i id="pb"></i></div><div class="msg" id="gm"></div></form></div>`;
     c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('Spiel (und DLCs) löschen?'))api('/api/admin/games/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
     c.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{

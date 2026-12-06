@@ -18,7 +18,7 @@ Hinter einem Reverse-Proxy (TLS) betreiben. Konfiguration alternativ über `conf
 Den ersten Benutzer auf der Website registrieren (wird Admin); weitere Benutzer brauchen einen Einladungscode (Admin-Bereich).
 
 ## Spiele bereitstellen
-Im Admin-Bereich der Website Spiel/DLC anlegen und ZIPs hochladen. Optional liegt im ZIP eine `install.cmd` (wird nach dem Entpacken ausgeführt). DLCs verweisen auf das Hauptspiel und werden in den angegebenen Unterordner entpackt.
+Im Admin-Bereich der Website Spiel/DLC anlegen und ZIPs hochladen. Statt eines Uploads kann pro Plattform eine **externe ZIP-URL** (z.B. S3) hinterlegt werden (direkter http(s)-Link mit Range-Support; optional SHA-256 und Größe). Bilder/Trailer bleiben auf dem Server. Optional liegt im ZIP eine `install.cmd` (wird nach dem Entpacken ausgeführt). DLCs verweisen auf das Hauptspiel und werden in den angegebenen Unterordner entpackt.
 
 ## Launcher bauen
 ```sh

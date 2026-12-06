@@ -26,8 +26,15 @@ fn valid_id(s: &str) -> bool {
     (1..=48).contains(&s.len()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
 }
 
-type Row = (String, String, String, String, Option<String>, String, String, String, String, String, Option<String>, Option<String>, Option<String>, Option<String>);
-const COLS: &str = "id,name,description,kind,dependency,save_path,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux";
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: String, name: String, description: String, kind: String, dependency: Option<String>, save_path: String,
+    exe_windows: String, exe_linux: String, install_subdir: String, version: String,
+    background_file: Option<String>, trailer_file: Option<String>, zip_windows: Option<String>, zip_linux: Option<String>,
+    ext_zip_windows: Option<String>, ext_zip_linux: Option<String>,
+    ext_sha_windows: Option<String>, ext_sha_linux: Option<String>, ext_size_windows: Option<i64>, ext_size_linux: Option<i64>,
+}
+const COLS: &str = "id,name,description,kind,dependency,save_path,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
 
 async fn fsize(db: &SqlitePool, h: &Option<String>) -> u64 {
     match h {
@@ -35,37 +42,45 @@ async fn fsize(db: &SqlitePool, h: &Option<String>) -> u64 {
         None => 0,
     }
 }
+fn nz(s: &Option<String>) -> Option<String> { s.clone().filter(|x| !x.is_empty()) }
 
 async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
     let base = &st.cfg.public_url;
-    let shots: Vec<(String,)> = sqlx::query_as("SELECT file FROM game_screenshots WHERE game_id=? ORDER BY id").bind(&r.0).fetch_all(&st.db).await?;
-    let m = |h: &Option<String>| h.as_ref().map(|h| format!("{base}/media/{h}"));
-    let d = |h: &Option<String>| h.as_ref().map(|h| format!("{base}/dl/{h}"));
+    let shots: Vec<(String,)> = sqlx::query_as("SELECT file FROM game_screenshots WHERE game_id=? ORDER BY id").bind(&r.id).fetch_all(&st.db).await?;
+    let media = |h: &Option<String>| h.as_ref().map(|h| format!("{base}/media/{h}"));
+    // ZIP: externe URL hat Vorrang, sonst hochgeladene Datei
+    let dl = |ext: &Option<String>, file: &Option<String>| nz(ext).or_else(|| file.as_ref().map(|h| format!("{base}/dl/{h}")));
+    let (zw, zl) = (dl(&r.ext_zip_windows, &r.zip_windows), dl(&r.ext_zip_linux, &r.zip_linux));
+    let ext_w = nz(&r.ext_zip_windows).is_some();
+    let ext_l = nz(&r.ext_zip_linux).is_some();
     Ok(GameMeta {
-        id: r.0, name: r.1, description: r.2,
-        kind: if r.3 == "dlc" { GameKind::Dlc } else { GameKind::Game },
-        dependency: r.4.filter(|s| !s.is_empty()), save_path: r.5,
-        windows: r.12.is_some(), linux: r.13.is_some(),
-        exe_windows: r.6, exe_linux: r.7, install_subdir: r.8, version: r.9,
-        background_url: m(&r.10), trailer_url: m(&r.11),
+        background_url: media(&r.background_file), trailer_url: media(&r.trailer_file),
         screenshots: shots.into_iter().map(|s| format!("{base}/media/{}", s.0)).collect(),
-        download_windows: d(&r.12), download_linux: d(&r.13),
-        size_windows: fsize(&st.db, &r.12).await, size_linux: fsize(&st.db, &r.13).await,
-        sha256_windows: r.12.clone().unwrap_or_default(), sha256_linux: r.13.clone().unwrap_or_default(),
+        windows: zw.is_some(), linux: zl.is_some(), download_windows: zw, download_linux: zl,
+        size_windows: if ext_w { r.ext_size_windows.unwrap_or(0) as u64 } else { fsize(&st.db, &r.zip_windows).await },
+        size_linux: if ext_l { r.ext_size_linux.unwrap_or(0) as u64 } else { fsize(&st.db, &r.zip_linux).await },
+        // Prüfsumme: bei externer URL nur, wenn angegeben (leer = keine Prüfung)
+        sha256_windows: if ext_w { r.ext_sha_windows.clone().unwrap_or_default() } else { r.zip_windows.clone().unwrap_or_default() },
+        sha256_linux: if ext_l { r.ext_sha_linux.clone().unwrap_or_default() } else { r.zip_linux.clone().unwrap_or_default() },
+        kind: if r.kind == "dlc" { GameKind::Dlc } else { GameKind::Game },
+        dependency: r.dependency.filter(|s| !s.is_empty()),
+        id: r.id, name: r.name, description: r.description, save_path: r.save_path,
+        exe_windows: r.exe_windows, exe_linux: r.exe_linux, install_subdir: r.install_subdir, version: r.version,
     })
 }
 
 async fn list(_u: AuthUser, State(st): State<AppState>) -> ApiResult<Json<Vec<GameMeta>>> {
-    let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM games ORDER BY kind, name")).fetch_all(&st.db).await?;
+    let rows: Vec<Row> = sqlx::query_as::<_, Row>(&format!("SELECT {COLS} FROM games ORDER BY kind, name")).fetch_all(&st.db).await?;
     let mut out = vec![];
     for r in rows { out.push(to_meta(&st, r).await?); }
     Ok(Json(out))
 }
 async fn one(_u: AuthUser, State(st): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<GameMeta>> {
-    let r: Row = sqlx::query_as(&format!("SELECT {COLS} FROM games WHERE id=?")).bind(id).fetch_optional(&st.db).await?.ok_or_else(ApiError::not_found)?;
+    let r: Row = sqlx::query_as::<_, Row>(&format!("SELECT {COLS} FROM games WHERE id=?")).bind(id).fetch_optional(&st.db).await?.ok_or_else(ApiError::not_found)?;
     Ok(Json(to_meta(&st, r).await?))
 }
 
+fn valid_url(u: &str) -> bool { u.len() <= 2048 && (u.starts_with("https://") || u.starts_with("http://")) && !u.chars().any(|c| c.is_whitespace() || c.is_control()) }
 fn valid_hash(h: &str) -> bool { h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) }
 
 async fn serve(st: &AppState, hash: String, req: Request) -> ApiResult<Response> {
@@ -163,8 +178,26 @@ async fn upsert(AdminUser(_a): AdminUser, State(st): State<AppState>, mut mp: Mu
         .bind(g("name")).bind(g("description")).bind(kind).bind(if kind == "dlc" { Some(dep) } else { None })
         .bind(g("save_path")).bind(g("exe_windows")).bind(g("exe_linux")).bind(g("install_subdir")).bind(g("version")).bind(&id)
         .execute(&st.db).await?;
-    for (col, v) in [("background_file", bg), ("trailer_file", tr), ("zip_windows", zw), ("zip_linux", zl)] {
+    for (col, v) in [("background_file", bg), ("trailer_file", tr)] {
         if let Some(h) = v { sqlx::query(&format!("UPDATE games SET {col}=? WHERE id=?")).bind(h).bind(&id).execute(&st.db).await?; }
+    }
+    // ZIP je Plattform: Upload ODER externe URL (z.B. S3); das Setzen der einen Quelle leert die andere.
+    for (up, file_col, ext_col, url_key, sha_key, sha_col, size_key, size_col) in [
+        (zw, "zip_windows", "ext_zip_windows", "url_zip_windows", "sha256_windows", "ext_sha_windows", "size_windows", "ext_size_windows"),
+        (zl, "zip_linux", "ext_zip_linux", "url_zip_linux", "sha256_linux", "ext_sha_linux", "size_linux", "ext_size_linux"),
+    ] {
+        if let Some(h) = up {
+            sqlx::query(&format!("UPDATE games SET {file_col}=?, {ext_col}=NULL WHERE id=?")).bind(h).bind(&id).execute(&st.db).await?;
+            continue;
+        }
+        let u = g(url_key); let u = u.trim();
+        if u.is_empty() { continue; }
+        if !valid_url(u) { return Err(ApiError::bad(format!("Ungültige URL ({url_key}): nur http(s) erlaubt"))); }
+        let sha = g(sha_key).trim().to_lowercase();
+        if !sha.is_empty() && !valid_hash(&sha) { return Err(ApiError::bad("SHA-256 muss 64 Hex-Zeichen haben")); }
+        let size = g(size_key).trim().parse::<i64>().unwrap_or(0).max(0);
+        sqlx::query(&format!("UPDATE games SET {ext_col}=?, {file_col}=NULL, {sha_col}=?, {size_col}=? WHERE id=?"))
+            .bind(u).bind(sha).bind(size).bind(&id).execute(&st.db).await?;
     }
     if !shots.is_empty() || g("clear_screenshots") == "1" {
         sqlx::query("DELETE FROM game_screenshots WHERE game_id=?").bind(&id).execute(&st.db).await?;
@@ -182,6 +215,13 @@ async fn remove(_a: AdminUser, State(st): State<AppState>, Path(id): Path<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn urls() {
+        assert!(valid_url("https://bucket.s3.example.com/a.zip?X-Amz-Signature=abc"));
+        assert!(!valid_url("file:///etc/passwd"));
+        assert!(!valid_url("javascript:alert(1)"));
+        assert!(!valid_url("https://a b"));
+    }
     #[test]
     fn game_ids() {
         assert!(valid_id("my-game_1.0"));

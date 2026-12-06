@@ -14,6 +14,13 @@ pub async fn init(data_dir: &str) -> anyhow::Result<SqlitePool> {
             sqlx::query(s).execute(&pool).await?;
         }
     }
+    // Migrationen (idempotent): externe URLs nur für die Spiel-ZIPs
+    for col in ["ext_zip_windows", "ext_zip_linux", "ext_sha_windows", "ext_sha_linux"] {
+        let _ = sqlx::query(&format!("ALTER TABLE games ADD COLUMN {col} TEXT")).execute(&pool).await;
+    }
+    for col in ["ext_size_windows", "ext_size_linux"] {
+        let _ = sqlx::query(&format!("ALTER TABLE games ADD COLUMN {col} INTEGER")).execute(&pool).await;
+    }
     Ok(pool)
 }
 
