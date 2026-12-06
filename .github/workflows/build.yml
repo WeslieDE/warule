@@ -66,6 +66,7 @@ jobs:
             dist-out/*.zip
             dist-out/*-setup.exe
 
+  # Versions-Release bei Tag v*
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [server, launcher]
@@ -76,3 +77,26 @@ jobs:
         with: { path: artifacts, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with: { files: artifacts/* }
+
+  # Fortlaufender Release "nightly": bei jedem Push auf main wird er mit dem neuesten Build aktualisiert
+  nightly:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [server, launcher]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, merge-multiple: true }
+      - name: Release "nightly" aktualisieren
+        run: |
+          notes="Automatischer Build von main (${GITHUB_SHA::7}), $(date -u +'%Y-%m-%d %H:%M UTC'). Stabile Versionen: siehe die Releases mit Versionsnummer."
+          if gh release view nightly >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit nightly --notes "$notes" --title "Aktueller Build (main)"
+          else
+            gh release create nightly --target "$GITHUB_SHA" --prerelease --title "Aktueller Build (main)" --notes "$notes"
+          fi
+          gh release upload nightly artifacts/* --clobber
