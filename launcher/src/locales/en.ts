@@ -48,9 +48,6 @@ const en: Record<string, string> = {
   "library.empty": "No games installed yet. You can find some in the store.",
   "library.installedGames": "Installed games",
   "library.playtime": "Playtime",
-  "library.version": "Version",
-  "library.installedOn": "Installed on",
-  "library.gamePage": "Game page",
   "library.wishlist": "Wishlist",
   "library.wishlistEmpty": "Your wishlist is empty.",
   "game.notFound": "Game not found.",
@@ -187,5 +184,11 @@ const en: Record<string, string> = {
   "activity.allShots": "View all screenshots",
   "settings.shareShots": "Share screenshots with friends",
   "settings.shareShotsHint": "Uploads screenshots downscaled (max. 1080p, JPEG) so friends who own the same game can see them. The original stays on your computer.",
+  "library.name": "Name",
+  "library.lastPlayed": "Last played",
+  "library.size": "Size",
+  "library.never": "Never",
+  "library.cover": "Cover",
+  "library.running": "Running",
 };
 export default en;

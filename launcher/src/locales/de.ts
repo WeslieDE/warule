@@ -48,9 +48,6 @@ const de: Record<string, string> = {
   "library.empty": "Noch keine Spiele installiert. Im Store findest du welche.",
   "library.installedGames": "Installierte Spiele",
   "library.playtime": "Spielzeit",
-  "library.version": "Version",
-  "library.installedOn": "Installiert am",
-  "library.gamePage": "Spieleseite",
   "library.wishlist": "Wunschliste",
   "library.wishlistEmpty": "Deine Wunschliste ist leer.",
   "game.notFound": "Spiel nicht gefunden.",
@@ -187,5 +184,11 @@ const de: Record<string, string> = {
   "activity.allShots": "Alle Screenshots ansehen",
   "settings.shareShots": "Screenshots mit Freunden teilen",
   "settings.shareShotsHint": "Lädt Screenshots verkleinert (max. 1080p, JPEG) hoch, damit Freunde mit demselben Spiel sie sehen. Lokal bleibt das Original erhalten.",
+  "library.name": "Name",
+  "library.lastPlayed": "Zuletzt gestartet",
+  "library.size": "Dateigröße",
+  "library.never": "Noch nie",
+  "library.cover": "Cover",
+  "library.running": "Läuft",
 };
 export default de;

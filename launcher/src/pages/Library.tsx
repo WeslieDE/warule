@@ -1,77 +1,80 @@
-import { useEffect, useState } from "react";
-import { Play, Heart, Skull } from "lucide-react";
-import { api, errMsg } from "../lib/api";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, Heart } from "lucide-react";
+import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useT } from "../lib/i18n";
-import { fmtDate, fmtPlaytime } from "../lib/format";
-import { Empty, ErrorBox } from "../components/ui";
-import CloudSave from "../components/CloudSave";
-import { ConfirmDialog } from "../components/ui";
+import { fmtAgo, fmtBytes, fmtPlaytime } from "../lib/format";
+import { Empty } from "../components/ui";
 import GameCard from "../components/GameCard";
+
+type SortKey = "name" | "last" | "playtime" | "size";
 
 export default function Library() {
   const t = useT();
-  const { installed, games, running, wishlist, go, setBg, reloadGames, refreshAll, protonReady, needsProton } = useApp();
-  const [sel, setSel] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [killAsk, setKillAsk] = useState(false);
-  const list = installed.filter((i) => games.find((g) => g.id === i.id)?.kind !== "dlc");
-  const cur = list.find((i) => i.id === sel) ?? list[0];
-  const curGame = games.find((g) => g.id === cur?.id);
-  useEffect(() => { setBg(curGame?.background_url ?? null); return () => setBg(null); }, [curGame?.background_url, setBg]);
-
+  const { installed, games, running, wishlist, go, setBg, refreshAll } = useApp();
+  const [sizes, setSizes] = useState<Record<string, number>>({});
+  const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: "last", asc: false });
+  useEffect(() => setBg(null), [setBg]);
   useEffect(() => { refreshAll(); }, [refreshAll]); // bei jedem Aufruf still im Hintergrund aktualisieren
+  useEffect(() => { api.installedSizes().then(setSizes).catch(() => {}); }, [installed.length]);
 
-  const blocked = needsProton(curGame) && !protonReady;
+  const rows = useMemo(() => {
+    const list = installed.filter((i) => games.find((g) => g.id === i.id)?.kind !== "dlc").map((i) => {
+      const g = games.find((x) => x.id === i.id);
+      return { i, name: g?.name ?? i.id, cover: g?.background_url ?? null, size: sizes[i.id] ?? 0 };
+    });
+    const val = (r: (typeof list)[number]): number | string => ({ name: r.name.toLowerCase(), last: r.i.last_played ?? 0, playtime: r.i.playtime_seconds, size: r.size })[sort.key];
+    return list.sort((a, b) => {
+      const [x, y] = [val(a), val(b)];
+      const c = typeof x === "string" ? x.localeCompare(y as string) : (x as number) - (y as number);
+      return (sort.asc ? c : -c) || a.name.localeCompare(b.name);
+    });
+  }, [installed, games, sizes, sort]);
+
   const wished = games.filter((g) => wishlist.includes(g.id));
-  const play = async () => {
-    if (!cur) return;
-    setErr(null);
-    try { await api.launchGame(cur.id); await reloadGames(); } catch (e) { setErr(errMsg(e)); }
-  };
+  const Th = ({ k, label, right }: { k: SortKey; label: string; right?: boolean }) => (
+    <th scope="col" aria-sort={sort.key === k ? (sort.asc ? "ascending" : "descending") : "none"} className={`px-4 py-3 font-semibold ${right ? "text-right" : "text-left"}`}>
+      <button className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-white ${sort.key === k ? "text-white" : ""}`}
+        onClick={() => setSort((s) => (s.key === k ? { key: k, asc: !s.asc } : { key: k, asc: k === "name" }))}>
+        {label}{sort.key === k && (sort.asc ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
+      </button>
+    </th>
+  );
 
   return (
     <div className="h-full overflow-y-auto scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent p-8">
       <h1 className="mb-6 text-2xl font-bold tracking-tight text-white">{t("library.title")}</h1>
-      {list.length === 0 ? <Empty text={t("library.empty")} /> : (
-        <div className="grid min-h-[22rem] grid-cols-[16rem_1fr] gap-6">
-          <ul className="space-y-1" aria-label={t("library.installedGames")}>
-            {list.map((i) => {
-              const g = games.find((x) => x.id === i.id);
-              const on = i.id === cur?.id;
-              return (
-                <li key={i.id}>
-                  <button onClick={() => setSel(i.id)} aria-current={on} className={`flex w-full items-center gap-3 rounded-ctl p-2 text-left text-sm transition ${on ? "bg-accent/20 text-white ring-1 ring-accent/50" : "text-slate-300 hover:bg-white/5"}`}>
-                    <span className="h-9 w-14 shrink-0 overflow-hidden rounded-lg bg-raised">{g?.background_url && <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={g.background_url} alt="" className="h-full w-full object-cover" />}</span>
-                    <span className="truncate font-semibold">{g?.name ?? i.id}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {cur && (
-            <section className="flex flex-col justify-end pt-24">
-              <h2 className="text-4xl font-black tracking-tight text-white">{curGame?.name ?? cur.id}</h2>
-              <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-1 text-sm text-slate-300">
-                <div><dt className="inline text-slate-500">{t("library.playtime")} </dt><dd className="inline font-semibold">{fmtPlaytime(cur.playtime_seconds)}</dd></div>
-                <div><dt className="inline text-slate-500">{t("library.version")} </dt><dd className="inline font-semibold">{cur.version}</dd></div>
-                <div><dt className="inline text-slate-500">{t("library.installedOn")} </dt><dd className="inline font-semibold">{fmtDate(cur.installed_at)}</dd></div>
-              </dl>
-              <div className="mt-5 flex gap-3">
-                {running.includes(cur.id)
-                  ? <button className="btn-danger px-10 py-3.5 text-lg" onClick={() => setKillAsk(true)}><Skull size={20} />{t("game.quit")}</button>
-                  : <button className="btn-primary px-10 py-3.5 text-lg disabled:cursor-not-allowed disabled:opacity-40" onClick={play} disabled={blocked} title={blocked ? t("common.noProton") : undefined}><Play size={20} />{t("common.play")}</button>}
-                <button className="btn-ghost" onClick={() => go("library", cur.id)}>{t("library.gamePage")}</button>
-              </div>
-              {blocked && <p className="mt-3 text-sm text-amber-300">{t("common.needsProton")} <button className="underline" onClick={() => go("runners")}>{t("common.installInRunners")}</button></p>}
-              <div className="mt-4"><CloudSave id={cur.id} /></div>
-              <div className="mt-3 max-w-md"><ErrorBox msg={err} /></div>
-              <ConfirmDialog open={killAsk} title={t("common.killTitle", { name: curGame?.name ?? cur.id })}
-                text={t("common.killText")}
-                confirmLabel={t("common.killGame")} onClose={() => setKillAsk(false)}
-                onConfirm={async () => { try { await api.killGame(cur.id); } catch (e) { setErr(errMsg(e)); } }} />
-            </section>
-          )}
+      {rows.length === 0 ? <Empty text={t("library.empty")} /> : (
+        <div className="card overflow-hidden">
+          <table className="w-full text-sm" aria-label={t("library.installedGames")}>
+            <thead className="border-b border-white/5 text-xs text-slate-400">
+              <tr>
+                <th scope="col" className="w-24 px-4 py-3"><span className="sr-only">{t("library.cover")}</span></th>
+                <Th k="name" label={t("library.name")} />
+                <Th k="last" label={t("library.lastPlayed")} />
+                <Th k="playtime" label={t("library.playtime")} right />
+                <Th k="size" label={t("library.size")} right />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {rows.map(({ i, name, cover, size }) => (
+                <tr key={i.id} onClick={() => go("library", i.id)} className="cursor-pointer transition hover:bg-white/5">
+                  <td className="px-4 py-2">
+                    <span className="block h-10 w-16 overflow-hidden rounded-lg bg-raised">
+                      {cover && <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={cover} alt="" loading="lazy" className="h-full w-full object-cover" />}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">
+                    <button className="text-left font-semibold text-white hover:text-accent-hover" onClick={(e) => { e.stopPropagation(); go("library", i.id); }}>{name}</button>
+                    {running.includes(i.id) && <span className="ml-2 rounded-full bg-accent/20 px-2 py-0.5 text-[11px] font-semibold text-accent-hover">{t("library.running")}</span>}
+                  </td>
+                  <td className="px-4 py-2 text-slate-300">{i.last_played ? fmtAgo(i.last_played) : <span className="text-slate-500">{t("library.never")}</span>}</td>
+                  <td className="px-4 py-2 text-right tabular-nums text-slate-300">{fmtPlaytime(i.playtime_seconds)}</td>
+                  <td className="px-4 py-2 text-right tabular-nums text-slate-300">{size ? fmtBytes(size) : "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 

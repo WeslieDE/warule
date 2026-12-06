@@ -157,6 +157,14 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] async fn screenshot_image(st: S<'_>, id: i64) -> R<String> { screenshots::fetch_image(&st, id).await }
 #[tauri::command] async fn game_activity(st: S<'_>, id: String) -> R<Vec<ActivityItem>> { st.get(&format!("/api/games/{}/activity", enc(&id))).await }
 
+/// Belegter Speicher je installiertem Hauptspiel (Bytes, rekursiv; DLCs liegen im Spielordner).
+#[tauri::command] async fn installed_sizes(st: S<'_>) -> R<HashMap<String, u64>> {
+    let dirs: Vec<(String, String)> = st.cfg.lk().installed.iter().filter(|g| g.dependency.is_none()).map(|g| (g.id.clone(), g.path.clone())).collect();
+    tokio::task::spawn_blocking(move || dirs.into_iter().map(|(id, p)| {
+        let n = walkdir::WalkDir::new(&p).into_iter().filter_map(|e| e.ok()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum();
+        (id, n)
+    }).collect()).await.map_err(|e| e.to_string())
+}
 #[tauri::command] fn list_installed(st: S) -> Vec<games::InstalledGame> { st.list_installed() }
 #[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
@@ -241,7 +249,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
+            get_state, installed_sizes, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
             wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
             list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
             friend_games, send_chat, set_share_screenshots, list_screenshots, take_screenshot, delete_screenshot, open_screenshot, shared_screenshots, screenshot_image, game_activity, list_runners, install_runner, remove_runner, set_default_runner

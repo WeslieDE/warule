@@ -6,7 +6,7 @@ use tauri::Emitter;
 use warule_proto::{GameKind, GameMeta, PlaytimeReport};
 
 #[derive(Serialize)]
-pub struct InstalledGame { pub id: String, pub version: String, pub installed_at: i64, pub path: String, pub dlcs: Vec<String>, pub playtime_seconds: i64 }
+pub struct InstalledGame { pub id: String, pub version: String, pub installed_at: i64, pub path: String, pub dlcs: Vec<String>, pub playtime_seconds: i64, pub last_played: Option<i64> }
 
 /// Umgebungsvariablen für Kindprozesse bereinigen: Im AppImage zeigen PYTHONHOME, LD_LIBRARY_PATH, GST_* usw. auf den
 /// Mount des AppImage und würden System-Programme (umu-run/Python, Proton, xdg-open) zerschießen.
@@ -49,7 +49,7 @@ impl AppState {
         c.installed.iter().filter(|g| g.dependency.is_none()).map(|g| InstalledGame {
             id: g.id.clone(), version: g.version.clone(), installed_at: g.installed_at, path: g.path.clone(),
             dlcs: c.installed.iter().filter(|d| d.dependency.as_deref() == Some(&g.id)).map(|d| d.id.clone()).collect(),
-            playtime_seconds: c.playtime.get(&g.id).copied().unwrap_or(0),
+            playtime_seconds: c.playtime.get(&g.id).copied().unwrap_or(0), last_played: c.last_played.get(&g.id).copied(),
         }).collect()
     }
 }
@@ -300,6 +300,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         format!("{how}: {e}")
     })?;
     st.running.lk().insert(id.to_string(), RunInfo { pid: child.id().unwrap_or(0), killed: false });
+    { let mut c = st.cfg.lk(); c.last_played.insert(g.id.clone(), now()); c.save(); }
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     crate::screenshots::on_start(st, id);

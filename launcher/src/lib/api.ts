@@ -29,6 +29,7 @@ export const api = {
   wishlistFriends: (id: string) => invoke<string[]>("wishlist_friends", { id }),
 
   listInstalled: () => invoke<InstalledGame[]>("list_installed"),
+  installedSizes: () => invoke<Record<string, number>>("installed_sizes"),
   installGame: (id: string) => invoke<void>("install_game", { id }),
   uninstallGame: (id: string) => invoke<void>("uninstall_game", { id }),
   killGame: (id: string) => invoke<void>("kill_game", { id }),

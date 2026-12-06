@@ -8,7 +8,7 @@ export interface GameMeta {
 export interface GameStats { total_seconds: number; my_seconds: number; friends: { username: string; seconds: number }[] }
 export interface Friend { user_id: number; username: string; online: boolean; game: string | null }
 export interface FriendRequest { user_id: number; username: string }
-export interface InstalledGame { id: string; version: string; installed_at: number; path: string; dlcs: string[]; playtime_seconds: number }
+export interface InstalledGame { id: string; version: string; installed_at: number; path: string; dlcs: string[]; playtime_seconds: number; last_played: number | null }
 export type DownloadState = "queued" | "downloading" | "paused" | "extracting" | "installing" | "done" | "error" | "cancelled";
 export interface DownloadItem { id: string; name: string; state: DownloadState; received: number; total: number; speed: number; error: string | null }
 export interface AppState {

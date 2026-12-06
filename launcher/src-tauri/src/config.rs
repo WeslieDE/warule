@@ -43,13 +43,16 @@ pub struct Config {
     pub wg: Option<WgLocal>,
     #[serde(default = "yes")]
     pub share_screenshots: bool,
+    /// Zeitpunkt des letzten Starts je Spiel (Unix-Sekunden)
+    #[serde(default)]
+    pub last_played: HashMap<String, i64>,
 }
 fn yes() -> bool { true }
 impl Default for Config {
     fn default() -> Self {
         Self { server_url: None, access_token: None, refresh_token: None, username: None, is_admin: false, install_dir: None,
             discord_enabled: true, default_runner: None, installed: vec![], playtime: Default::default(),
-            pending_playtime: vec![], save_hash: Default::default(), wg: None, share_screenshots: true }
+            pending_playtime: vec![], save_hash: Default::default(), wg: None, share_screenshots: true, last_played: Default::default() }
     }
 }
 
