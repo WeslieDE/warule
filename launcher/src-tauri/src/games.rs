@@ -275,7 +275,7 @@ async fn run_proton(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: &Pat
 
 /// Tunnel nur für Spiele, die Netzwerk-Ports angegeben haben.
 fn netns_wanted(st: &AppState, g: &Installed) -> bool {
-    st.games_cache.lk().iter().find(|m| m.id == g.id).map(|m| !m.net_ports.is_empty()).unwrap_or(false)
+    st.games_cache.lk().iter().find(|m| m.id == g.id).map(|m| !m.net_ports.is_empty()).unwrap_or(false) || crate::steamemu::has_lib(&PathBuf::from(&g.path))
 }
 
 pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
@@ -292,10 +292,14 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         let mut c = tokio::process::Command::new(&exe); clean_tokio(&mut c); c.current_dir(&dir); c
     };
     let wanted = netns_wanted(st, &g);
+    let steam_app = crate::steamemu::app_id(&g.id);
+    let mut cmd = cmd;
+    cmd.env("SteamAppId", steam_app.to_string()).env("SteamGameId", steam_app.to_string());
     let (mut cmd, in_ns) = if wanted { crate::netns::wrap(st, cmd).await } else { (cmd, false) };
     busy(st, &g.id, true);
     sync_down(st, &g).await;
     busy(st, &g.id, false);
+    crate::steamemu::prepare(st, &dir, steam_app, in_ns).await;
     let log_path = base_dir().join("logs").join(format!("game-{}.log", g.id));
     let _ = std::fs::create_dir_all(log_path.parent().unwrap());
     let log_out = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", crate::config::tr("Logdatei", "Log file")))?;
@@ -331,6 +335,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         }
         st2.running.lk().remove(&g.id);
         st2.forwarders.lk().remove(&g.id);
+        crate::steamemu::restore(&PathBuf::from(&g.path));
         crate::screenshots::on_stop(&st2);
         busy(&st2, &g.id, true);
         sync_up(&st2, &g).await;

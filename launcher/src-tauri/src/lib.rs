@@ -1,4 +1,4 @@
-mod api; mod config; mod downloads; mod forward; mod games; mod netns; mod runners; mod screenshots; mod social; pub mod tunnel; mod wg;
+mod api; mod config; mod downloads; mod forward; mod games; mod netns; mod runners; mod screenshots; mod social; mod steamemu; pub mod tunnel; mod wg;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use config::*;

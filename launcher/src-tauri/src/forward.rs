@@ -27,7 +27,8 @@ impl Drop for Forwarder { fn drop(&mut self) { for t in &self.tasks { t.abort();
 /// Spielstart ohne Namespace: Weiterleitung für die Ports des Spiels starten.
 pub async fn on_start(st: &std::sync::Arc<crate::AppState>, id: &str) {
     use crate::Lk;
-    let ports = st.games_cache.lk().iter().find(|m| m.id == id).map(|m| m.net_ports.clone()).unwrap_or_default();
+    let mut ports = st.games_cache.lk().iter().find(|m| m.id == id).map(|m| { let mut p = m.net_ports.clone(); if crate::steamemu::has_lib(&std::path::PathBuf::from(st.cfg.lk().installed.iter().find(|g| g.id == id).map(|g| g.path.clone()).unwrap_or_default())) { p.push(NetPort { proto: "udp".into(), port: crate::steamemu::PORT }); } p }).unwrap_or_default();
+    ports.dedup_by(|a, b| a.proto == b.proto && a.port == b.port);
     let Some(cfg) = crate::wg::tunnel_cfg(st).await else { return };
     let peers = st.peers.lk().clone();
     st.forwarders.lk().insert(id.to_string(), start(cfg, peers, ports, Transport::Connect));
