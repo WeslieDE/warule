@@ -28,6 +28,8 @@ interface Ctx {
   setBg: (u: string | null) => void;
   gameName: (id: string) => string;
   reloadGames: () => Promise<void>;
+  /** Lädt Spiele, Wunschliste und Installationen asynchron im Hintergrund neu (ohne Ladezustand). */
+  refreshAll: () => void;
 }
 
 const C = createContext<Ctx>(null as unknown as Ctx);
@@ -61,6 +63,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (i.status === "fulfilled") setInstalled(i.value);
     if (r.status === "fulfilled") setRunning(r.value);
   }, []);
+  const refreshAll = useCallback(() => {
+    api.listGames().then(setGames).catch(() => {});
+    api.wishlist().then(setWishlist).catch(() => {});
+    reloadGames();
+  }, [reloadGames]);
   const reloadRequests = useCallback(() => api.friendRequests().then(setRequests).catch(() => {}), []);
 
   useEffect(() => {
@@ -100,9 +107,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ctx>(() => ({
     app, ready, setApp, reloadApp, games, installed, running, wishlist, setWishlist, downloads, friends, requests,
-    chats, unread, addOwnChat, setActiveChat, nav, go, bg, setBg, gameName, reloadGames,
+    chats, unread, addOwnChat, setActiveChat, nav, go, bg, setBg, gameName, reloadGames, refreshAll,
   }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread,
-    addOwnChat, setActiveChat, nav, go, bg, gameName, reloadGames]);
+    addOwnChat, setActiveChat, nav, go, bg, gameName, reloadGames, refreshAll]);
 
   return <C.Provider value={value}>{children}</C.Provider>;
 }

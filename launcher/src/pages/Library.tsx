@@ -7,13 +7,15 @@ import { Empty, ErrorBox } from "../components/ui";
 import GameCard from "../components/GameCard";
 
 export default function Library() {
-  const { installed, games, running, wishlist, go, setBg, reloadGames } = useApp();
+  const { installed, games, running, wishlist, go, setBg, reloadGames, refreshAll } = useApp();
   const [sel, setSel] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const list = installed.filter((i) => games.find((g) => g.id === i.id)?.kind !== "dlc");
   const cur = list.find((i) => i.id === sel) ?? list[0];
   const curGame = games.find((g) => g.id === cur?.id);
   useEffect(() => { setBg(curGame?.background_url ?? null); return () => setBg(null); }, [curGame?.background_url, setBg]);
+
+  useEffect(() => { refreshAll(); }, [refreshAll]); // bei jedem Aufruf still im Hintergrund aktualisieren
 
   const wished = games.filter((g) => wishlist.includes(g.id));
   const play = async () => {

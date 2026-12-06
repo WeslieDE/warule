@@ -10,6 +10,7 @@ import Friends from "./pages/Friends";
 import Downloads from "./pages/Downloads";
 import Runners from "./pages/Runners";
 import Settings from "./pages/Settings";
+import defaultBg from "./assets/bg-default.jpg";
 
 export default function App() {
   const { app, ready, nav, bg } = useApp();
@@ -28,8 +29,8 @@ export default function App() {
 
   return (
     <div className="relative flex h-full">
-      {bg && <img src={bg} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover" />}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-base via-base/85 to-base/55" />
+      <img key={bg ?? "default"} src={bg ?? defaultBg} alt="" className="pointer-events-none absolute inset-0 h-full w-full animate-[fadein_.5s_ease] object-cover" />
+      <div className={`pointer-events-none absolute inset-0 bg-gradient-to-r from-base ${bg ? "via-base/85 to-base/55" : "via-base/55 to-base/10"}`} />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-base via-transparent to-base/40" />
       <Sidebar />
       <main className="relative z-0 min-w-0 flex-1">

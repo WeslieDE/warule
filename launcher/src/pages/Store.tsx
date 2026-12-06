@@ -5,9 +5,10 @@ import GameCard from "../components/GameCard";
 import { Empty, PageShell } from "../components/ui";
 
 export default function Store() {
-  const { games, installed, go, setBg } = useApp();
+  const { games, installed, go, setBg, refreshAll } = useApp();
   const [q, setQ] = useState("");
   useEffect(() => setBg(null), [setBg]);
+  useEffect(() => { refreshAll(); }, [refreshAll]); // bei jedem Aufruf still im Hintergrund aktualisieren
   const list = useMemo(
     () => games.filter((g) => g.kind === "game" && g.name.toLowerCase().includes(q.trim().toLowerCase())),
     [games, q],
