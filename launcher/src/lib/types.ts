@@ -21,3 +21,6 @@ export interface ChatEvent { from: number; username: string; text: string }
 export interface ChatMsg { mine: boolean; text: string; ts: number }
 
 export interface GameErrorEvent { id: string; name: string; message: string; log: string; log_path: string }
+
+export type SaveState = "empty" | "local_only" | "synced" | "local_newer" | "cloud_newer" | "conflict" | "syncing" | "offline" | "unsupported";
+export interface SaveStatus { state: SaveState; updated_at: number | null; size: number | null }

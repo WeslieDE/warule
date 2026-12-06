@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, PlayCircle, Download, Play, Heart, Trash2, Monitor, Terminal, Clock, Users, Loader2 } from "lucide-react";
+import { ArrowLeft, PlayCircle, Skull, Download, Play, Heart, Trash2, Monitor, Terminal, Clock, Users, Loader2 } from "lucide-react";
 import { api, errMsg } from "../lib/api";
 import { ACTIVE_STATES, useApp } from "../lib/store";
 import type { GameStats } from "../lib/types";
 import { fmtBytes, fmtPlaytime } from "../lib/format";
 import { reportError } from "../components/Toaster";
+import CloudSave from "../components/CloudSave";
 import { ConfirmDialog, ErrorBox, Lightbox, ProgressBar } from "../components/ui";
 
 export default function GamePage({ id }: { id: string }) {
@@ -16,6 +17,7 @@ export default function GamePage({ id }: { id: string }) {
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [trailer, setTrailer] = useState(false);
+  const [killAsk, setKillAsk] = useState(false);
   useEffect(() => setTrailer(false), [id]);
 
   useEffect(() => { setBg(game?.background_url ?? null); return () => setBg(null); }, [game?.background_url, setBg]);
@@ -46,7 +48,7 @@ export default function GamePage({ id }: { id: string }) {
 
   const blocked = needsProton(game) && !protonReady;
   let main;
-  if (isRunning) main = <button className="btn-ghost px-8 py-3 text-base" disabled><Loader2 size={18} className="animate-spin" />Läuft</button>;
+  if (isRunning) main = <button className="btn-danger px-8 py-3 text-base" onClick={() => setKillAsk(true)}><Skull size={18} />Spiel beenden</button>;
   else if (dl) main = <button className="btn-ghost px-8 py-3 text-base" onClick={() => go("downloads")}>{dl.state === "queued" ? "In Warteschlange" : "Wird geladen"} ({dl.total ? Math.round((dl.received / dl.total) * 100) : 0}%)</button>;
   else if (inst) main = <button className="btn-primary px-8 py-3 text-base disabled:cursor-not-allowed disabled:opacity-40" disabled={blocked} title={blocked ? "Kein Proton-Runner installiert" : undefined} onClick={() => run(() => api.launchGame(id))}><Play size={18} />Spielen</button>;
   else main = <button className="btn-primary px-8 py-3 text-base" onClick={() => run(() => api.installGame(id))}><Download size={18} />Installieren</button>;
@@ -71,6 +73,7 @@ export default function GamePage({ id }: { id: string }) {
           </button>
           {inst && !isRunning && <button className="btn-danger" onClick={() => setConfirm(true)}><Trash2 size={16} />Deinstallieren</button>}
         </div>
+        {inst && <div className="mt-4"><CloudSave id={id} /></div>}
         {dl && <div className="mt-4 max-w-sm"><ProgressBar value={dl.total ? dl.received / dl.total : 0} paused={dl.state === "paused"} /></div>}
         {inst && blocked && (
           <p className="mt-3 text-sm text-amber-300">Zum Starten ist ein Proton-Runner nötig. <button className="underline" onClick={() => go("runners")}>Im Runner-Manager installieren</button></p>
@@ -151,6 +154,9 @@ export default function GamePage({ id }: { id: string }) {
       <ConfirmDialog open={confirm} title={`${game.name} deinstallieren?`}
         text="Das Spiel wird von diesem Rechner entfernt. Installierte DLCs werden dabei ebenfalls entfernt. Cloud-Spielstände bleiben erhalten."
         confirmLabel="Deinstallieren" onClose={() => setConfirm(false)} onConfirm={() => run(() => api.uninstallGame(id))} />
+      <ConfirmDialog open={killAsk} title={`${game.name} beenden?`}
+        text="Das Spiel wird zwangsweise beendet. Nicht gespeicherter Fortschritt geht verloren; der Spielstand wird danach wie üblich in die Cloud gesichert."
+        confirmLabel="Spiel beenden" onClose={() => setKillAsk(false)} onConfirm={() => run(() => api.killGame(id))} />
       <div className="h-8" />
     </div>
   );

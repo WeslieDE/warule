@@ -30,6 +30,11 @@ pub fn clean_std(c: &mut std::process::Command) {
     for (k, v) in env_fixups() { match v { Some(v) => { c.env(k, v); } None => { c.env_remove(k); } } }
 }
 
+pub struct RunInfo { pub pid: u32, pub killed: bool }
+
+#[derive(Serialize)]
+pub struct SaveStatus { pub state: String, pub updated_at: Option<i64>, pub size: Option<u64> }
+
 pub const IS_LINUX: bool = cfg!(target_os = "linux");
 
 impl AppState {
@@ -281,17 +286,20 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)); }
         let mut c = tokio::process::Command::new(&exe); clean_tokio(&mut c); c.current_dir(&dir); c
     };
+    busy(st, &g.id, true);
     sync_down(st, &g).await;
+    busy(st, &g.id, false);
     let log_path = base_dir().join("logs").join(format!("game-{}.log", g.id));
     let _ = std::fs::create_dir_all(log_path.parent().unwrap());
     let log_out = std::fs::File::create(&log_path).map_err(|e| format!("Logdatei: {e}"))?;
     let log_err = log_out.try_clone().map_err(|e| e.to_string())?;
     cmd.stdin(Stdio::null()).stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
+    #[cfg(unix)] cmd.process_group(0); // eigene Prozessgruppe, damit "Spiel beenden" den ganzen Baum trifft
     let mut child = cmd.spawn().map_err(|e| {
         let how = if IS_LINUX && !g.native { "Proton/umu-run konnte nicht gestartet werden" } else { "Start fehlgeschlagen" };
         format!("{how}: {e}")
     })?;
-    st.running.lk().insert(id.to_string(), ());
+    st.running.lk().insert(id.to_string(), RunInfo { pid: child.id().unwrap_or(0), killed: false });
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     let _ = st.app.emit("games-changed", ());
@@ -301,7 +309,8 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         let status = child.wait().await;
         let secs = started.elapsed().as_secs() as i64;
         // Schnell und mit Fehlercode beendet = Start fehlgeschlagen -> Meldung mit letzter Ausgabe
-        let failed = match &status { Ok(s) => !s.success() && secs < 60, Err(_) => true };
+        let killed = st2.running.lk().get(&g.id).map(|r| r.killed).unwrap_or(false);
+        let failed = !killed && match &status { Ok(s) => !s.success() && secs < 60, Err(_) => true };
         if failed {
             let tail: Vec<String> = std::fs::read_to_string(&log_path).unwrap_or_default().lines().rev().take(12).map(String::from).collect::<Vec<_>>().into_iter().rev().collect();
             let how = match &status { Ok(s) => s.code().map(|c| format!("Exit-Code {c}")).unwrap_or_else(|| "durch Signal beendet".into()), Err(e) => e.to_string() };
@@ -311,7 +320,9 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
             let _ = st2.app.emit("game-error", serde_json::json!({"id": g.id, "name": g.name, "message": msg, "log": tail.join("\n"), "log_path": log_path.to_string_lossy()}));
         }
         st2.running.lk().remove(&g.id);
+        busy(&st2, &g.id, true);
         sync_up(&st2, &g).await;
+        busy(&st2, &g.id, false);
         {
             let mut c = st2.cfg.lk();
             *c.playtime.entry(g.id.clone()).or_insert(0) += secs;
@@ -354,4 +365,66 @@ mod tests {
         assert_eq!(f.get("WARULE_TEST_PATH"), Some(&Some("/usr/bin".to_string())));
         assert_eq!(f.get("WARULE_TEST_ONLY"), Some(&None));
     }
+}
+
+fn busy(st: &AppState, id: &str, on: bool) {
+    { let mut b = st.saves_busy.lk(); if on { b.insert(id.to_string()); } else { b.remove(id); } }
+    let _ = st.app.emit("games-changed", ());
+}
+
+/// Spiel zwangsweise beenden (inkl. Proton/Wine-Kindprozesse).
+pub async fn kill(st: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let pid = {
+        let mut r = st.running.lk();
+        let i = r.get_mut(id).ok_or("Das Spiel läuft nicht")?;
+        i.killed = true;
+        i.pid
+    };
+    let g = st.cfg.lk().installed.iter().find(|g| g.id == id).cloned();
+    #[cfg(unix)]
+    {
+        if pid != 0 { let _ = tokio::process::Command::new("kill").args(["-9", "--", &format!("-{pid}")]).output().await; let _ = tokio::process::Command::new("kill").args(["-9", &pid.to_string()]).output().await; }
+        if let Some(g) = g.filter(|g| IS_LINUX && !g.native) {
+            // Wine-/Proton-Prozesse laufen oft in eigenen Sessions: über das Prefix in der Umgebung finden
+            let needle = format!("STEAM_COMPAT_DATA_PATH={}\0", prefix_dir(&g.id).to_string_lossy());
+            let me = std::process::id();
+            let mut victims = vec![];
+            if let Ok(rd) = std::fs::read_dir("/proc") {
+                for e in rd.flatten() {
+                    let Ok(p) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
+                    if p == me { continue; }
+                    if let Ok(env) = std::fs::read(e.path().join("environ")) {
+                        if env.windows(needle.len()).any(|w| w == needle.as_bytes()) { victims.push(p.to_string()); }
+                    }
+                }
+            }
+            if !victims.is_empty() { let _ = tokio::process::Command::new("kill").arg("-9").args(&victims).output().await; }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = g;
+        let mut c = tokio::process::Command::new("taskkill");
+        c.args(["/F", "/T", "/PID", &pid.to_string()]);
+        { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); }
+        let _ = c.output().await;
+    }
+    Ok(())
+}
+
+/// Zustand des Cloud-Savegames: empty | local_only | synced | local_newer | cloud_newer | conflict | syncing | offline | unsupported
+pub async fn save_status(st: &Arc<AppState>, id: &str) -> SaveStatus {
+    let mk = |s: &str, i: Option<&warule_proto::SaveInfo>| SaveStatus { state: s.into(), updated_at: i.map(|i| i.updated_at), size: i.map(|i| i.size) };
+    let Some(g) = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned() else { return mk("unsupported", None) };
+    let Some(dir) = save_dir(st, &g) else { return mk("unsupported", None) };
+    if st.saves_busy.lk().contains(id) { return mk("syncing", None); }
+    let info: Option<warule_proto::SaveInfo> = match st.get::<Option<warule_proto::SaveInfo>>(&format!("/api/saves/{}", id)).await { Ok(i) => i, Err(_) => return mk("offline", None) };
+    let d2 = dir.clone();
+    let local = tokio::task::spawn_blocking(move || if d2.exists() { dir_hash(&d2) } else { None }).await.ok().flatten();
+    let Some(info) = info else { return mk(if local.is_some() { "local_only" } else { "empty" }, None) };
+    let (known, marker) = { let c = st.cfg.lk(); (c.save_hash.get(id).cloned(), c.save_hash.get(&format!("{id}#dir")).cloned()) };
+    let cloud_changed = known.as_deref() != Some(&info.hash);
+    let local_changed = local.as_ref().map(|h| marker.as_deref() != Some(&format!("dir:{h}"))).unwrap_or(false);
+    let state = match (cloud_changed, local_changed) { (false, false) => "synced", (false, true) => "local_newer", (true, false) => "cloud_newer", (true, true) => "conflict" };
+    mk(state, Some(&info))
 }

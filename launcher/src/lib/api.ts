@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent,
+  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus,
 } from "./types";
 
 export const api = {
@@ -23,6 +23,8 @@ export const api = {
   listInstalled: () => invoke<InstalledGame[]>("list_installed"),
   installGame: (id: string) => invoke<void>("install_game", { id }),
   uninstallGame: (id: string) => invoke<void>("uninstall_game", { id }),
+  killGame: (id: string) => invoke<void>("kill_game", { id }),
+  saveStatus: (id: string) => invoke<SaveStatus>("save_status", { id }),
   launchGame: (id: string) => invoke<void>("launch_game", { id }),
   runningGames: () => invoke<string[]>("running_games"),
 
