@@ -25,6 +25,9 @@ pub struct GameMeta {
     /// Ordner, in denen das Spiel eigene Screenshots ablegt (Platzhalter wie %APPDATA%, %HOME%, %GAMEDIR%); mehrere möglich
     #[serde(default)]
     pub screenshot_paths: Vec<String>,
+    /// Netzwerk-Ports, die das Spiel nutzt (für die Direktverbindung zu Freunden)
+    #[serde(default)]
+    pub net_ports: Vec<NetPort>,
     pub windows: bool,
     pub linux: bool,
     pub exe_windows: String,
@@ -152,4 +155,19 @@ pub struct ActivityItem {
     /// milestone: Stunden
     pub value: Option<i64>,
     pub created_at: i64,
+}
+
+/// Port + Protokoll ("tcp" | "udp") eines Spiels
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NetPort {
+    pub proto: String,
+    pub port: u16,
+}
+
+/// Freund mit VPN-Adresse (nur Freunde, die den Tunnel eingerichtet haben)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WgPeer {
+    pub user_id: i64,
+    pub username: String,
+    pub ip: String,
 }

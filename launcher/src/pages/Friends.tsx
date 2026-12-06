@@ -4,6 +4,7 @@ import { api, errMsg } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useT } from "../lib/i18n";
 import { Empty, ErrorBox } from "../components/ui";
+import Connect from "../components/Connect";
 
 export default function Friends() {
   const t = useT();
@@ -96,6 +97,7 @@ export default function Friends() {
               <div><p className="font-bold text-white">{friend.username}</p><p className="text-xs text-slate-400">{friend.game ? t("friends.playing", { game: gameName(friend.game) }) : friend.online ? t("friends.online") : t("friends.offline")}</p></div>
               <button className="btn-danger px-3 py-1.5" onClick={() => act(async () => { await api.friendRemove(friend.user_id); setSel(null); })}><Trash2 size={14} />{t("friends.remove")}</button>
             </header>
+            <Connect userId={friend.user_id} />
             <div className="flex-1 space-y-2 overflow-y-auto p-4 scrollbar-thin scrollbar-thumb-white/10" aria-live="polite">
               {msgs.length === 0 && <p className="text-sm text-slate-500">{t("friends.noMessages")}</p>}
               {msgs.map((m, i) => (

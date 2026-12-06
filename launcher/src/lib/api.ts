@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus, Shot, ScreenshotInfo, ActivityItem,
+  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus, Shot, ScreenshotInfo, ActivityItem, NetStatus, FriendAddr,
 } from "./types";
 
 export const api = {
@@ -11,6 +11,8 @@ export const api = {
   login: () => invoke<AppState>("login"),
   logout: () => invoke<void>("logout"),
   setInstallDir: (path: string) => invoke<void>("set_install_dir", { path }),
+  netStatus: () => invoke<NetStatus>("net_status"),
+  friendAddresses: () => invoke<FriendAddr[]>("friend_addresses"),
   setShareScreenshots: (enabled: boolean) => invoke<void>("set_share_screenshots", { enabled }),
   listScreenshots: (game: string | null) => invoke<Shot[]>("list_screenshots", { game }),
   takeScreenshot: (id: string) => invoke<void>("take_screenshot", { id }),

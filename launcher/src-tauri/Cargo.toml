@@ -16,6 +16,8 @@ warule-proto = { path = "../../proto" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-global-shortcut = "2"
 xcap = "0.9"
+smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp", "socket-udp"] }
+boringtun = { version = "0.7", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp", "tga"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -42,4 +44,5 @@ walkdir = "2"
 urlencoding = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 webkit2gtk = "3"

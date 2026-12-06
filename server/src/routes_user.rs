@@ -151,6 +151,7 @@ async fn friend_add(u: AuthUser, State(st): State<AppState>, Path(name): Path<St
     } else {
         sqlx::query("INSERT OR IGNORE INTO friendships(requester,addressee,accepted) VALUES(?,?,0)").bind(u.id).bind(tid).execute(&st.db).await?;
     }
+    crate::wg::sync_friends(&st).await;
     crate::ws::notify_changed(&st, &[u.id, tid]).await;
     Ok(ok())
 }
@@ -159,10 +160,12 @@ async fn friend_accept(u: AuthUser, State(st): State<AppState>, Path(id): Path<i
     crate::ws::notify_changed(&st, &[u.id, id]).await;
     crate::ws::broadcast_presence(&st, u.id).await;
     crate::ws::broadcast_presence(&st, id).await;
+    crate::wg::sync_friends(&st).await;
     Ok(ok())
 }
 async fn friend_remove(u: AuthUser, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<serde_json::Value>> {
     sqlx::query("DELETE FROM friendships WHERE (requester=?1 AND addressee=?2) OR (requester=?2 AND addressee=?1)").bind(u.id).bind(id).execute(&st.db).await?;
+    crate::wg::sync_friends(&st).await;
     crate::ws::notify_changed(&st, &[u.id, id]).await;
     Ok(ok())
 }

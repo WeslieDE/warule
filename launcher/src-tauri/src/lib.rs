@@ -1,4 +1,4 @@
-mod api; mod config; mod downloads; mod games; mod runners; mod screenshots; mod social; mod wg;
+mod api; mod config; mod downloads; mod forward; mod games; mod netns; mod runners; mod screenshots; mod social; pub mod tunnel; mod wg;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use config::*;
@@ -54,6 +54,8 @@ pub struct AppState {
     pub games_cache: Mutex<Vec<GameMeta>>,
     pub discord: Mutex<Option<discord_rich_presence::DiscordIpcClient>>,
     pub shots: Mutex<Vec<screenshots::Shot>>,
+    pub peers: Mutex<Vec<WgPeer>>,
+    pub forwarders: Mutex<HashMap<String, forward::Forwarder>>,
     pub shots_busy: std::sync::atomic::AtomicBool,
 }
 type S<'a> = State<'a, Arc<AppState>>;
@@ -128,7 +130,6 @@ async fn logout(st: S<'_>) -> R<()> {
     let (srv, tok) = { let c = st.cfg.lk(); (c.server_url.clone(), c.access_token.clone()) };
     if let (Some(s), Some(t)) = (srv, tok) { let _ = st.http.post(format!("{s}/oauth/revoke")).json(&serde_json::json!({"token": t})).send().await; }
     st.clear_session();
-    wg::down().await;
     Ok(())
 }
 #[tauri::command] fn set_install_dir(st: S, path: String) -> R<()> {
@@ -204,6 +205,17 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
     let mut c = st.cfg.lk(); c.default_runner = Some(name); c.save(); Ok(())
 }
 
+/// Einstieg für den Namespace-Helfer (`warule --ns-helper -- <spiel>`).
+pub fn ns_helper(args: Vec<String>) -> ! { netns::helper_main(args) }
+
+#[derive(Serialize)]
+struct FriendAddr { user_id: i64, username: String, vpn_ip: String, local_ip: Option<String> }
+/// Adressen, unter denen Freunde erreichbar sind (VPN-Adresse; ohne Namespace zusätzlich die lokale Weiterleitungs-Adresse).
+#[tauri::command] async fn friend_addresses(st: S<'_>) -> R<Vec<FriendAddr>> {
+    Ok(wg::refresh_peers(&st).await.into_iter().map(|p| FriendAddr { local_ip: forward::loopback_for(&p.ip), user_id: p.user_id, username: p.username, vpn_ip: p.ip }).collect())
+}
+#[tauri::command] fn net_status() -> netns::NetStatus { netns::status() }
+
 pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     std::panic::set_hook(Box::new(|info| log(&format!("PANIC: {info}"))));
@@ -227,7 +239,7 @@ pub fn run() {
                 http: reqwest::Client::builder().user_agent("warule-launcher").connect_timeout(std::time::Duration::from_secs(15)).build().unwrap(),
                 refresh_lock: Default::default(), downloads: Default::default(), dl_notify: Default::default(), running: Default::default(), saves_busy: Default::default(),
                 ws_tx: Default::default(), presence: Default::default(), friends: Default::default(), games_cache: Default::default(), discord: Default::default(),
-                shots: Mutex::new(screenshots::load_index()), shots_busy: Default::default(),
+                shots: Mutex::new(screenshots::load_index()), peers: Default::default(), forwarders: Default::default(), shots_busy: Default::default(),
             });
             let _ = std::fs::create_dir_all(screenshots::dir());
             let _ = app.asset_protocol_scope().allow_directory(screenshots::dir(), true);
@@ -249,7 +261,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, installed_sizes, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
+            get_state, net_status, friend_addresses, installed_sizes, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
             wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
             list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
             friend_games, send_chat, set_share_screenshots, list_screenshots, take_screenshot, delete_screenshot, open_screenshot, shared_screenshots, screenshot_image, game_activity, list_runners, install_runner, remove_runner, set_default_runner

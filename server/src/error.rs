@@ -36,6 +36,7 @@ const EN: &[(&str, &str)] = &[
     ("Ungültige GameID (a-z 0-9 . _ -)", "Invalid game ID (a-z 0-9 . _ -)"),
     ("Ungültiger Einladungscode", "Invalid invitation code"),
     ("Ungültiger Unterordner", "Invalid subfolder"),
+    ("Ungültiger Netzwerk-Port (z.B. 7777, tcp:7777, udp:27015)", "Invalid network port (e.g. 7777, tcp:7777, udp:27015)"),
     ("Bild zu groß", "Image too large"),
     ("Nur JPEG erlaubt", "JPEG only"),
     ("Bildgröße nicht erlaubt", "Image size not allowed"),

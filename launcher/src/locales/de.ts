@@ -190,5 +190,11 @@ const de: Record<string, string> = {
   "library.never": "Noch nie",
   "library.cover": "Cover",
   "library.running": "Läuft",
+  "connect.title": "Verbinden",
+  "connect.noAddress": "Für diesen Freund ist noch keine Netzwerkadresse verfügbar (er muss den Launcher einmal gestartet haben).",
+  "connect.copy": "Adresse kopieren",
+  "connect.hintNetns": "Im Spiel diese Adresse als Server/IP eintragen. Dein Spiel läuft in einem eigenen Netzwerk und erreicht Freunde direkt.",
+  "connect.hintForward": "Im Spiel diese Adresse als Server/IP eintragen. Der Launcher leitet sie zum Freund weiter, solange das Spiel über Warule läuft.",
+  "connect.reason": "Direktes Spielnetz nicht verfügbar: {reason}",
 };
 export default de;

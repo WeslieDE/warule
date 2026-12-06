@@ -42,6 +42,11 @@ Bilder anzeigen: `convertFileSrc(path)` (Asset-Protokoll, Scope = <base>/screens
 Hochgeladen wird nur `preview` (max. 1920x1080, JPEG 75 %); das Original bleibt lokal.
 Spiel-Metadaten `screenshot_paths`: Ordner (einer pro Eintrag) mit Platzhaltern %APPDATA% %LOCALAPPDATA% %DOCUMENTS% %PICTURES% %USERPROFILE% %HOME% %GAMEDIR% ~ (Groß/Klein egal; unter Proton im Wine-Prefix).
 
+## Netzwerk
+net_status() -> { mode:"netns"|"forward", reason:string|null } ; friend_addresses() -> [{ user_id, username, vpn_ip, local_ip:string|null }]
+GameMeta.net_ports: [{ proto:"tcp"|"udp", port }] – nur Spiele mit Ports bekommen Tunnel (Namespace bzw. Port-Weiterleitung).
+Namespace-Helfer: `warule --ns-helper -- <programm> <args>` (intern; Konfiguration per Env WARULE_NS_CONF).
+
 ## Events
 "downloads"  payload DownloadItem[]  (alle ~500ms solange aktiv, plus bei Änderung)
 "friends"    payload Friend[]        (Snapshot bei jeder Änderung)

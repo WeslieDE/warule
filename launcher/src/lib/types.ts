@@ -1,6 +1,6 @@
 export interface GameMeta {
   id: string; name: string; description: string; kind: "game" | "dlc"; dependency: string | null;
-  save_path: string; screenshot_paths?: string[]; windows: boolean; linux: boolean; exe_windows: string; exe_linux: string;
+  save_path: string; screenshot_paths?: string[]; net_ports?: { proto: "tcp" | "udp"; port: number }[]; windows: boolean; linux: boolean; exe_windows: string; exe_linux: string;
   install_subdir: string; version: string; background_url: string | null; trailer_url: string | null;
   screenshots: string[]; download_windows: string | null; download_linux: string | null;
   size_windows: number; size_linux: number;
@@ -33,3 +33,7 @@ export interface Shot {
 /** Hochgeladener Screenshot (eigener oder von Freunden) */
 export interface ScreenshotInfo { id: number; user_id: number; username: string; game_id: string; taken_at: number; width: number; height: number; mine: boolean }
 export interface ActivityItem { id: number; user_id: number; username: string; game_id: string; kind: "first_played" | "screenshot" | "milestone"; ref_id: number | null; value: number | null; created_at: number }
+
+/** netns: Spiel läuft in eigenem Netz-Namespace mit VPN-Adresse; forward: lokale Port-Weiterleitung (127.77.0.N) */
+export interface NetStatus { mode: "netns" | "forward"; reason: string | null }
+export interface FriendAddr { user_id: number; username: string; vpn_ip: string; local_ip: string | null }

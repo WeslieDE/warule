@@ -190,5 +190,11 @@ const en: Record<string, string> = {
   "library.never": "Never",
   "library.cover": "Cover",
   "library.running": "Running",
+  "connect.title": "Connect",
+  "connect.noAddress": "No network address is available for this friend yet (they need to have started the launcher once).",
+  "connect.copy": "Copy address",
+  "connect.hintNetns": "Enter this address as the server/IP in the game. Your game runs in its own network and reaches friends directly.",
+  "connect.hintForward": "Enter this address as the server/IP in the game. The launcher forwards it to your friend while the game runs through Warule.",
+  "connect.reason": "Direct game network unavailable: {reason}",
 };
 export default en;

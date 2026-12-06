@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 use tokio::io::AsyncWriteExt;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
-use warule_proto::{GameKind, GameMeta};
+use warule_proto::{GameKind, GameMeta, NetPort};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -28,13 +28,13 @@ fn valid_id(s: &str) -> bool {
 
 #[derive(sqlx::FromRow)]
 struct Row {
-    id: String, name: String, description: String, kind: String, dependency: Option<String>, save_path: String, screenshot_paths: String,
+    id: String, name: String, description: String, kind: String, dependency: Option<String>, save_path: String, screenshot_paths: String, net_ports: String,
     exe_windows: String, exe_linux: String, install_subdir: String, version: String,
     background_file: Option<String>, trailer_file: Option<String>, zip_windows: Option<String>, zip_linux: Option<String>,
     ext_zip_windows: Option<String>, ext_zip_linux: Option<String>,
     ext_sha_windows: Option<String>, ext_sha_linux: Option<String>, ext_size_windows: Option<i64>, ext_size_linux: Option<i64>,
 }
-const COLS: &str = "id,name,description,kind,dependency,save_path,screenshot_paths,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
+const COLS: &str = "id,name,description,kind,dependency,save_path,screenshot_paths,net_ports,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
 
 async fn fsize(db: &SqlitePool, h: &Option<String>) -> u64 {
     match h {
@@ -65,6 +65,7 @@ async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
         kind: if r.kind == "dlc" { GameKind::Dlc } else { GameKind::Game },
         dependency: r.dependency.filter(|s| !s.is_empty()),
         id: r.id, name: r.name, description: r.description, save_path: r.save_path,
+        net_ports: parse_ports(&r.net_ports),
         screenshot_paths: r.screenshot_paths.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
         exe_windows: r.exe_windows, exe_linux: r.exe_linux, install_subdir: r.install_subdir, version: r.version,
     })
@@ -82,6 +83,24 @@ async fn one(_u: AuthUser, State(st): State<AppState>, Path(id): Path<String>) -
 }
 
 fn valid_url(u: &str) -> bool { u.len() <= 2048 && (u.starts_with("https://") || u.starts_with("http://")) && !u.chars().any(|c| c.is_whitespace() || c.is_control()) }
+/// Zeilen wie "7777" (TCP+UDP), "tcp:7777" oder "udp:27015"
+fn parse_line(l: &str) -> Option<Vec<NetPort>> {
+    let l = l.trim().to_lowercase();
+    let (protos, p): (&[&str], &str) = match l.split_once(':') {
+        Some(("tcp", p)) => (&["tcp"], p), Some(("udp", p)) => (&["udp"], p), Some(_) => return None, None => (&["tcp", "udp"], l.as_str()),
+    };
+    let port: u16 = p.trim().parse().ok().filter(|p| *p > 0)?;
+    Some(protos.iter().map(|x| NetPort { proto: (*x).into(), port }).collect())
+}
+fn parse_ports(s: &str) -> Vec<NetPort> { s.lines().filter_map(parse_line).flatten().collect() }
+fn ports_norm(s: &str) -> Result<String, ApiError> {
+    let mut out = vec![];
+    for l in s.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        parse_line(l).ok_or_else(|| ApiError::bad("Ungültiger Netzwerk-Port (z.B. 7777, tcp:7777, udp:27015)"))?;
+        out.push(l.to_lowercase());
+    }
+    Ok(out.join("\n"))
+}
 fn valid_hash(h: &str) -> bool { h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) }
 
 async fn serve(st: &AppState, hash: String, req: Request) -> ApiResult<Response> {
@@ -175,9 +194,9 @@ async fn upsert(AdminUser(_a): AdminUser, State(st): State<AppState>, mut mp: Mu
     if exists.is_none() {
         sqlx::query("INSERT INTO games(id,name,created_at) VALUES(?,?,?)").bind(&id).bind(g("name")).bind(now()).execute(&st.db).await?;
     }
-    sqlx::query("UPDATE games SET name=?,description=?,kind=?,dependency=?,save_path=?,screenshot_paths=?,exe_windows=?,exe_linux=?,install_subdir=?,version=? WHERE id=?")
+    sqlx::query("UPDATE games SET name=?,description=?,kind=?,dependency=?,save_path=?,screenshot_paths=?,net_ports=?,exe_windows=?,exe_linux=?,install_subdir=?,version=? WHERE id=?")
         .bind(g("name")).bind(g("description")).bind(kind).bind(if kind == "dlc" { Some(dep) } else { None })
-        .bind(g("save_path")).bind(g("screenshot_paths").lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")).bind(g("exe_windows")).bind(g("exe_linux")).bind(g("install_subdir")).bind(g("version")).bind(&id)
+        .bind(g("save_path")).bind(g("screenshot_paths").lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")).bind(ports_norm(&g("net_ports"))?).bind(g("exe_windows")).bind(g("exe_linux")).bind(g("install_subdir")).bind(g("version")).bind(&id)
         .execute(&st.db).await?;
     for (col, v) in [("background_file", bg), ("trailer_file", tr)] {
         if let Some(h) = v { sqlx::query(&format!("UPDATE games SET {col}=? WHERE id=?")).bind(h).bind(&id).execute(&st.db).await?; }
@@ -215,6 +234,12 @@ async fn remove(_a: AdminUser, State(st): State<AppState>, Path(id): Path<String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ports() {
+        assert_eq!(super::parse_ports("7777\nudp:27015\nfoo").len(), 3);
+        assert!(super::ports_norm("tcp:0").is_err());
+        assert!(super::ports_norm("icmp:5").is_err());
+    }
     use super::*;
     #[test]
     fn urls() {

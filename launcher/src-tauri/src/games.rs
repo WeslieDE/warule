@@ -273,6 +273,11 @@ async fn run_proton(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: &Pat
     Ok(())
 }
 
+/// Tunnel nur für Spiele, die Netzwerk-Ports angegeben haben.
+fn netns_wanted(st: &AppState, g: &Installed) -> bool {
+    st.games_cache.lk().iter().find(|m| m.id == g.id).map(|m| !m.net_ports.is_empty()).unwrap_or(false)
+}
+
 pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let g = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or_else(|| crate::config::tr("Spiel ist nicht installiert", "The game is not installed"))?;
     if st.running.lk().contains_key(id) { return Err(crate::config::tr("Spiel läuft bereits", "The game is already running")); }
@@ -280,12 +285,14 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let exe_rel: PathBuf = g.exe.replace('\\', "/").split('/').filter(|s| !s.is_empty() && *s != ".." && *s != ".").collect();
     let exe = dir.join(&exe_rel);
     if !exe.is_file() { return Err(format!("{}: {}", crate::config::tr("Startdatei nicht gefunden", "Executable not found"), exe_rel.display())); }
-    let mut cmd = if IS_LINUX && !g.native {
+    let cmd = if IS_LINUX && !g.native {
         proton_command(st, id, &exe.to_string_lossy(), &[], &dir).await?
     } else {
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)); }
         let mut c = tokio::process::Command::new(&exe); clean_tokio(&mut c); c.current_dir(&dir); c
     };
+    let wanted = netns_wanted(st, &g);
+    let (mut cmd, in_ns) = if wanted { crate::netns::wrap(st, cmd).await } else { (cmd, false) };
     busy(st, &g.id, true);
     sync_down(st, &g).await;
     busy(st, &g.id, false);
@@ -304,6 +311,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     crate::screenshots::on_start(st, id);
+    if wanted && !in_ns { crate::forward::on_start(st, id).await; }
     let _ = st.app.emit("games-changed", ());
     let st2 = st.clone();
     tokio::spawn(async move {
@@ -322,6 +330,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
             let _ = st2.app.emit("game-error", serde_json::json!({"id": g.id, "name": g.name, "message": msg, "log": tail.join("\n"), "log_path": log_path.to_string_lossy()}));
         }
         st2.running.lk().remove(&g.id);
+        st2.forwarders.lk().remove(&g.id);
         crate::screenshots::on_stop(&st2);
         busy(&st2, &g.id, true);
         sync_up(&st2, &g).await;

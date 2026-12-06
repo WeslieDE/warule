@@ -16,6 +16,7 @@ async fn main() -> anyhow::Result<()> {
     let st = state::AppState {
         db: pool, cfg: Arc::new(cfg.clone()), hub: Default::default(), login_fails: Default::default(), wg_pubkey: Arc::new(wg_pub),
     };
+    wg::sync_friends(&st).await;
     let index = format!("{web_dir}/index.html");
     let app = Router::new()
         .merge(routes_auth::router())
@@ -23,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(routes_user::router())
         .merge(routes_screenshots::router())
         .route("/api/wg/enroll", post(wg::enroll))
+        .route("/api/wg/peers", get(wg::peers))
         .route("/ws", get(ws::handler))
         .fallback_service(ServeDir::new(&web_dir).fallback(ServeFile::new(index)))
         .layer(axum::middleware::from_fn(error::lang_layer))

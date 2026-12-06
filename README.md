@@ -29,7 +29,11 @@ Portable Windows-Version: `portable.flag` neben der EXE → Daten liegen in `war
 Standard-Datenordner: Windows `%APPDATA%/warule`, Linux `~/.local/warule`.
 
 ## VPN
-Der Launcher meldet sich automatisch beim Server an und startet den Tunnel (Linux: `wg-quick`, ggf. via `pkexec`; Windows: WireGuard muss installiert sein, UAC-Abfrage).
+Der Launcher meldet sich automatisch beim Server an. Der WireGuard-Tunnel läuft **komplett im Launcher** (Userspace, `boringtun`) – es werden weder Root-Rechte noch Systemtreiber, Interfaces oder Dienste benötigt. Der Server ist unverändert ein normaler WireGuard-Server und verbindet nur befreundete Nutzer miteinander.
+
+Spiele nutzen den Tunnel nur, wenn in den Spiel-Metadaten Netzwerk-Ports eingetragen sind (`net_ports`, z.B. `7777` = TCP+UDP, `tcp:7777`, `udp:27015`):
+- **Linux (Standard):** Das Spiel startet in einem eigenen, rootlosen Netzwerk-Namespace (`pasta` + Benutzer-Namespace) mit einem virtuellen Interface und seiner VPN-Adresse (`10.77.0.N`). Es kann Freunde direkt per IP erreichen; normales Internet bleibt erhalten. Dem Host-System wird nichts hinzugefügt.
+- **Fallback (Windows, Linux ohne Namespaces, z.B. Ubuntu 24.04 mit AppArmor-Beschränkung):** Der Launcher leitet lokale Adressen `127.77.0.N:Port` durch den Tunnel zum Freund und eingehende Verbindungen an das Spiel weiter. Im Freunde-Tab steht pro Freund die Adresse mit Port, die im Spiel einzutragen ist. LAN-Erkennung per Broadcast und dynamische Ports funktionieren so nicht.
 
 ## Sprachen
 Deutsch und Englisch (Englisch ist Standard; Auswahl nach Systemsprache, im Launcher unter Einstellungen umstellbar). Gilt für Launcher, Website und Server-Fehlermeldungen (Accept-Language).
