@@ -101,3 +101,9 @@ mod tests {
         assert!(!safe_component(""));
     }
 }
+
+static LANG_DE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_lang(l: &str) { LANG_DE.store(l == "de", std::sync::atomic::Ordering::Relaxed); }
+pub fn is_de() -> bool { LANG_DE.load(std::sync::atomic::Ordering::Relaxed) }
+/// Zweisprachige Meldung (Englisch ist Standard).
+pub fn tr(de: &str, en: &str) -> String { if is_de() { de.to_string() } else { en.to_string() } }

@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useT } from "../lib/i18n";
 import { Loader2, X } from "lucide-react";
 
 export const Spinner = ({ className = "" }: { className?: string }) => (
@@ -44,13 +45,14 @@ export function Modal({ open, onClose, children, label }: { open: boolean; onClo
 export function ConfirmDialog({ open, title, text, confirmLabel, onConfirm, onClose }: {
   open: boolean; title: string; text: string; confirmLabel: string; onConfirm: () => void; onClose: () => void;
 }) {
+  const t = useT();
   return (
     <Modal open={open} onClose={onClose} label={title}>
       <div className="card bg-surface w-[26rem] max-w-full p-6">
         <h3 className="text-lg font-bold text-white">{title}</h3>
         <p className="mt-2 text-sm text-slate-400">{text}</p>
         <div className="mt-6 flex justify-end gap-2">
-          <button className="btn-ghost" onClick={onClose} autoFocus>Abbrechen</button>
+          <button className="btn-ghost" onClick={onClose} autoFocus>{t("common.cancel")}</button>
           <button className="btn-danger" onClick={() => { onConfirm(); onClose(); }}>{confirmLabel}</button>
         </div>
       </div>
@@ -59,6 +61,7 @@ export function ConfirmDialog({ open, title, text, confirmLabel, onConfirm, onCl
 }
 
 export function Lightbox({ images, index, onClose, onIndex }: { images: string[]; index: number | null; onClose: () => void; onIndex: (i: number) => void }) {
+  const t = useT();
   useEffect(() => {
     if (index === null) return;
     const h = (e: KeyboardEvent) => {
@@ -69,13 +72,13 @@ export function Lightbox({ images, index, onClose, onIndex }: { images: string[]
     return () => window.removeEventListener("keydown", h);
   }, [index, images.length, onIndex]);
   return (
-    <Modal open={index !== null} onClose={onClose} label="Screenshot-Ansicht">
+    <Modal open={index !== null} onClose={onClose} label={t("ui.screenshotView")}>
       {index !== null && (
         <div className="relative">
-          <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={images[index]} alt={`Screenshot ${index + 1}`} className="max-h-[85vh] max-w-[90vw] rounded-card shadow-card" />
-          <button aria-label="Schließen" onClick={onClose} className="absolute -top-3 -right-3 rounded-full bg-raised p-2 hover:bg-accent"><X size={16} /></button>
+          <img onError={(e) => (e.currentTarget.style.visibility = "hidden")} src={images[index]} alt={t("ui.screenshotN", { n: index + 1 })} className="max-h-[85vh] max-w-[90vw] rounded-card shadow-card" />
+          <button aria-label={t("common.close")} onClick={onClose} className="absolute -top-3 -right-3 rounded-full bg-raised p-2 hover:bg-accent"><X size={16} /></button>
           {images.length > 1 && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs">{index + 1} / {images.length} (Pfeiltasten)</div>
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs">{t("ui.arrowKeys", { i: index + 1, n: images.length })}</div>
           )}
         </div>
       )}

@@ -5,6 +5,9 @@ import App from "./App";
 import { AppProvider } from "./lib/store";
 import ErrorBoundary from "./components/ErrorBoundary";
 import "./index.css";
+import { initLang } from "./lib/i18n";
+
+initLang();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

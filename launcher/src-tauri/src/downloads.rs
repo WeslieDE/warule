@@ -148,7 +148,7 @@ async fn run_job(st: &Arc<AppState>, id: &str, job: &Job) -> Result<Outcome, Str
         if !r.status().is_success() { return Err(format!("HTTP {}", r.status())); }
         resp = Some(r); break;
     }
-    let resp = resp.ok_or("Download fehlgeschlagen")?;
+    let resp = resp.ok_or_else(|| crate::config::tr("Download fehlgeschlagen", "Download failed"))?;
     let partial = resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     if !partial { have = 0; }
     let total = have + resp.content_length().unwrap_or(0);
@@ -178,7 +178,7 @@ async fn run_job(st: &Arc<AppState>, id: &str, job: &Job) -> Result<Outcome, Str
         st.set_dl(id, |d| d.state = DlState::Installing);
         let p = part.clone();
         let got = tokio::task::spawn_blocking(move || hash_file(&p)).await.map_err(|e| e.to_string())??;
-        if !got.eq_ignore_ascii_case(&expect) { let _ = tokio::fs::remove_file(&part).await; return Err("Prüfsumme stimmt nicht überein".into()); }
+        if !got.eq_ignore_ascii_case(&expect) { let _ = tokio::fs::remove_file(&part).await; return Err(crate::config::tr("Prüfsumme stimmt nicht überein", "Checksum mismatch")); }
     }
     st.set_dl(id, |d| { d.state = DlState::Extracting; d.speed = 0.0; });
     st.emit_dl();

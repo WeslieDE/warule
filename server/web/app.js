@@ -1,7 +1,37 @@
 // Warule Web: OAuth-Login (für den Launcher) + Admin-Bereich. Single-Page, alles per fetch.
+// ---- Sprache: Englisch ist Standard, Deutsch bei deutscher Browser-/Systemsprache ----
+const DE=(navigator.languages&&navigator.languages[0]||navigator.language||'en').toLowerCase().startsWith('de');
+const EN={
+'Registrieren':'Register','Anmelden':'Sign in','Benutzername':'Username','Passwort':'Password',
+'Einladungscode (nicht beim ersten Benutzer)':'Invitation code (not needed for the first user)','Konto anlegen':'Create account','Zum Login':'Back to sign in',
+'Angemeldet – du kannst zum Launcher zurückkehren.':'Signed in – you can return to the launcher.',
+'Angemeldet. Nutze den Launcher, um Spiele zu installieren. Admin-Funktionen sind nur für Administratoren.':'Signed in. Use the launcher to install games. Admin features are for administrators only.',
+'Abmelden':'Sign out','Spiele':'Games','Benutzer':'Users','Einladungen':'Invitations','Einladungscodes':'Invitation codes','Neuer Code':'New code','Code':'Code','Status':'Status',
+'offen':'open','Löschen':'Delete','Name':'Name','Rolle':'Role','Admin':'Admin','User':'User','gesperrt':'disabled','aktiv':'active','Admin entziehen':'Revoke admin','Zum Admin':'Make admin',
+'Entsperren':'Enable','Sperren':'Disable','Neues Passwort (min. 8 Zeichen)':'New password (min. 8 characters)','Benutzer löschen?':'Delete user?',
+'Spiele & DLCs':'Games & DLCs','Typ':'Type','Plattformen':'Platforms','Bearbeiten':'Edit','Spiel':'Game','Spiel (und DLCs) löschen?':'Delete game (and its DLCs)?',
+'Spiel hochladen / aktualisieren':'Upload / update game','GameID (a-z, 0-9, . _ -)':'Game ID (a-z, 0-9, . _ -)','Hauptspiel':'Main game','DLC':'DLC',
+'Abhängigkeit (GameID des Hauptspiels, nur DLC)':'Dependency (game ID of the main game, DLC only)','Version':'Version','Unterordner (DLC)':'Subfolder (DLC)',
+'Savegame-Pfad (relativ zum Spielordner)':'Savegame path (relative to the game folder)','Start-Datei Windows':'Windows executable','Start-Datei Linux':'Linux executable',
+'Beschreibung':'Description','Hintergrundbild':'Background image','Trailer (mp4/webm)':'Trailer (mp4/webm)','Vorschaubilder (mehrere, ersetzt bestehende)':'Screenshots (multiple, replaces existing)',
+'ZIP Windows (Upload)':'Windows ZIP (upload)','ZIP Linux (Upload)':'Linux ZIP (upload)','Oder externe ZIP-URL (z.B. S3/Mega)':'Or external ZIP URL (e.g. S3/Mega)',
+'Direkter http(s)-Link, der Range-Requests unterstützt. Ein Upload ersetzt die URL und umgekehrt. SHA-256 und Größe sind optional (ohne SHA-256 wird der Download nicht geprüft).':'Direct http(s) link supporting range requests. An upload replaces the URL and vice versa. SHA-256 and size are optional (without SHA-256 the download is not verified).',
+'ZIP-URL Windows':'Windows ZIP URL','ZIP-URL Linux':'Linux ZIP URL','SHA-256 Windows (optional)':'Windows SHA-256 (optional)','SHA-256 Linux (optional)':'Linux SHA-256 (optional)',
+'Größe Windows in Bytes (optional)':'Windows size in bytes (optional)','Größe Linux in Bytes (optional)':'Linux size in bytes (optional)',
+'Speichern':'Save','Gespeichert.':'Saved.','Netzwerkfehler':'Network error','Zurück':'Back'
+};
+const PAT=[[/^benutzt von (.*)$/,'used by $1'],[/^DLC \((.*)\)$/,'DLC ($1)'],[/^Angemeldet als (.*)\.$/,'Signed in as $1.']];
+const t=s=>{if(DE)return s;if(EN[s])return EN[s];for(const[r,o]of PAT)if(r.test(s))return s.replace(r,o);return s};
+function translate(root){
+  if(DE)return;
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;
+  while((n=w.nextNode())){const v=n.nodeValue,k=v.trim();if(k){const e=t(k);if(e!==k)n.nodeValue=v.replace(k,e)}}
+}
+document.documentElement.lang=DE?'de':'en';
 const $=(s,r=document)=>r.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const app=$('#app');
+if(!DE)new MutationObserver(()=>translate(app)).observe(app,{childList:true,subtree:true,characterData:false});
 const q=new URLSearchParams(location.search);
 let tok=sessionStorage.getItem('wtok');
 
@@ -35,17 +65,17 @@ function loginView(mode){
       if(reg){await api('/api/register',{method:'POST',json:{username:u,password:p,invite:f.get('i')||null}});}
       if(oauth){
         const d=await api('/oauth/authorize',{method:'POST',json:{username:u,password:p,client_id:q.get('client_id'),redirect_uri:q.get('redirect_uri'),code_challenge:q.get('code_challenge')||''}});
-        m.className='msg ok';m.textContent='Angemeldet – du kannst zum Launcher zurückkehren.';
+        m.className='msg ok';m.textContent=t('Angemeldet – du kannst zum Launcher zurückkehren.');
         location.href=d.redirect;
       }else{
         const d=await api('/api/login',{method:'POST',json:{username:u,password:p}});
         tok=d.access_token;sessionStorage.setItem('wtok',tok);
-        d.is_admin?adminView():info('Angemeldet. Nutze den Launcher, um Spiele zu installieren. Admin-Funktionen sind nur für Administratoren.');
+        d.is_admin?adminView():info(t('Angemeldet. Nutze den Launcher, um Spiele zu installieren. Admin-Funktionen sind nur für Administratoren.'));
       }
     }catch(x){m.className='msg err';m.textContent=x.message}
   };
 }
-function info(t){app.innerHTML=`<div class="center"><div class="card login">${logo}<p>${esc(t)}</p><button id="lo" class="ghost">Abmelden</button></div></div>`;$('#lo').onclick=logout}
+function info(txt){app.innerHTML=`<div class="center"><div class="card login">${logo}<p>${esc(txt)}</p><button id="lo" class="ghost">Abmelden</button></div></div>`;$('#lo').onclick=logout}
 function logout(){if(tok)fetch('/oauth/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tok})});sessionStorage.removeItem('wtok');tok=null;loginView('login')}
 
 function adminView(tab='games'){
@@ -79,8 +109,8 @@ async function usersTab(){
     const patch=(id,j)=>api('/api/admin/users/'+id,{method:'POST',json:j}).then(load).catch(fail);
     c.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>patch(b.dataset.a,{is_admin:b.dataset.v==='true'}));
     c.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>patch(b.dataset.s,{disabled:b.dataset.v==='true'}));
-    c.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const p=prompt('Neues Passwort (min. 8 Zeichen)');if(p)patch(b.dataset.p,{password:p})});
-    c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('Benutzer löschen?'))api('/api/admin/users/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
+    c.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const p=prompt(t('Neues Passwort (min. 8 Zeichen)'));if(p)patch(b.dataset.p,{password:p})});
+    c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm(t('Benutzer löschen?')))api('/api/admin/users/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
   };load().catch(fail);
 }
 async function gamesTab(){
@@ -106,7 +136,7 @@ async function gamesTab(){
     <div><label>SHA-256 Windows (optional)</label><input name="sha256_windows" maxlength="64"></div><div><label>SHA-256 Linux (optional)</label><input name="sha256_linux" maxlength="64"></div>
     <div><label>Größe Windows in Bytes (optional)</label><input name="size_windows" inputmode="numeric"></div><div><label>Größe Linux in Bytes (optional)</label><input name="size_linux" inputmode="numeric"></div></div>
     <div class="row" style="margin-top:1rem"><button>Speichern</button></div><div class="bar"><i id="pb"></i></div><div class="msg" id="gm"></div></form></div>`;
-    c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('Spiel (und DLCs) löschen?'))api('/api/admin/games/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
+    c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm(t('Spiel (und DLCs) löschen?')))api('/api/admin/games/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
     c.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{
       const g=l.find(x=>x.id===b.dataset.e),f=$('#gf');
       for(const k of['id','name','kind','dependency','version','install_subdir','save_path','exe_windows','exe_linux','description'])f.elements[k].value=g[k]??'';
@@ -118,8 +148,8 @@ async function gamesTab(){
       const x=new XMLHttpRequest();x.open('POST','/api/admin/games');x.setRequestHeader('Authorization','Bearer '+tok);
       x.upload.onprogress=ev=>{if(ev.lengthComputable)$('#pb').style.width=(100*ev.loaded/ev.total)+'%'};
       x.onload=()=>{const m=$('#gm');let d={};try{d=JSON.parse(x.responseText)}catch{}
-        if(x.status<300){m.className='msg ok';m.textContent='Gespeichert.';load()}else{m.className='msg err';m.textContent=d.error||x.statusText}};
-      x.onerror=()=>{$('#gm').className='msg err';$('#gm').textContent='Netzwerkfehler'};
+        if(x.status<300){m.className='msg ok';m.textContent=t('Gespeichert.');load()}else{m.className='msg err';m.textContent=d.error||x.statusText}};
+      x.onerror=()=>{$('#gm').className='msg err';$('#gm').textContent=t('Netzwerkfehler')};
       x.send(fd);
     };
   };load().catch(fail);
@@ -127,6 +157,6 @@ async function gamesTab(){
 
 (async()=>{
   if(q.get('client_id')){return loginView('login')}
-  if(tok){try{const me=await api('/api/me');return me.is_admin?adminView():info('Angemeldet als '+me.username+'.')}catch{sessionStorage.removeItem('wtok');tok=null}}
+  if(tok){try{const me=await api('/api/me');return me.is_admin?adminView():info(t('Angemeldet als '+me.username+'.'))}catch{sessionStorage.removeItem('wtok');tok=null}}
   loginView('login');
 })();

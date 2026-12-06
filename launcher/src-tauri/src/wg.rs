@@ -33,7 +33,7 @@ async fn ensure_inner(st: &Arc<AppState>) -> Result<(), String> {
             w
         }
     };
-    if wg.server_public_key.is_empty() { return Err("Server hat WireGuard nicht aktiviert".into()); }
+    if wg.server_public_key.is_empty() { return Err(crate::config::tr("Server hat WireGuard nicht aktiviert", "The server has WireGuard disabled")); }
     let conf = format!("[Interface]\nPrivateKey = {}\nAddress = {}\n\n[Peer]\nPublicKey = {}\nEndpoint = {}\nAllowedIPs = {}\nPersistentKeepalive = 25\n",
         wg.private_key, wg.address, wg.server_public_key, wg.endpoint, wg.allowed_ips);
     let p = conf_path();
@@ -85,7 +85,7 @@ async fn up(p: &std::path::Path) -> Result<(), String> {
     let target = dir.join(format!("{TUNNEL}.conf"));
     std::fs::copy(p, &target).map_err(|e| e.to_string())?;
     if tokio::process::Command::new("ip").args(["link", "show", TUNNEL]).output().await.map(|o| o.status.success()).unwrap_or(false) { return Ok(()); }
-    if quick_run("up", &target).await { Ok(()) } else { Err("Tunnel konnte nicht gestartet werden (Root-Rechte/pkexec benötigt)".into()) }
+    if quick_run("up", &target).await { Ok(()) } else { Err(crate::config::tr("Tunnel konnte nicht gestartet werden (Root-Rechte/pkexec benötigt)", "Could not start the tunnel (root privileges/pkexec required)")) }
 }
 #[cfg(windows)]
 async fn up(p: &std::path::Path) -> Result<(), String> {
@@ -94,7 +94,7 @@ async fn up(p: &std::path::Path) -> Result<(), String> {
     let target = dir.join(format!("{TUNNEL}.conf"));
     std::fs::copy(p, &target).map_err(|e| e.to_string())?;
     let o = tokio::process::Command::new("wireguard.exe").arg("/installtunnelservice").arg(&target).output().await.map_err(|e| format!("WireGuard nicht installiert: {e}"))?;
-    if o.status.success() { Ok(()) } else { Err("Tunnel-Dienst konnte nicht installiert werden".into()) }
+    if o.status.success() { Ok(()) } else { Err(crate::config::tr("Tunnel-Dienst konnte nicht installiert werden", "Could not install the tunnel service")) }
 }
 
 pub async fn down() {

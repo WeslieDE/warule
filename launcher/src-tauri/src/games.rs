@@ -60,17 +60,17 @@ fn pick_build(m: &GameMeta) -> Result<(String, String, bool), String> {
         if let Some(u) = &m.download_linux { return Ok((u.clone(), m.sha256_linux.clone(), true)); }
         if let Some(u) = &m.download_windows { return Ok((u.clone(), m.sha256_windows.clone(), false)); }
     } else if let Some(u) = &m.download_windows { return Ok((u.clone(), m.sha256_windows.clone(), false)); }
-    Err("Für dieses System ist keine Version verfügbar".into())
+    Err(crate::config::tr("Für dieses System ist keine Version verfügbar", "No version is available for this system"))
 }
 
 pub async fn install(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let games = st.games().await?;
-    let meta = games.iter().find(|g| g.id == id).cloned().ok_or("Spiel nicht gefunden")?;
-    if !safe_component(&meta.id) { return Err("ungültige GameID".into()); }
+    let meta = games.iter().find(|g| g.id == id).cloned().ok_or_else(|| crate::config::tr("Spiel nicht gefunden", "Game not found"))?;
+    if !safe_component(&meta.id) { return Err(crate::config::tr("ungültige GameID", "Invalid game ID")); }
     let base = st.cfg.lk().games_dir();
     let target = match (&meta.kind, &meta.dependency) {
         (GameKind::Dlc, Some(dep)) => {
-            if !safe_component(dep) { return Err("ungültige Abhängigkeit".into()); }
+            if !safe_component(dep) { return Err(crate::config::tr("ungültige Abhängigkeit", "Invalid dependency")); }
             let installed = st.cfg.lk().installed.iter().any(|g| &g.id == dep);
             let queued = st.downloads.lk().iter().any(|d| &d.id == dep && !matches!(d.state, crate::downloads::DlState::Error | crate::downloads::DlState::Cancelled));
             if !installed && !queued { Box::pin(install(st, dep)).await?; }
@@ -112,8 +112,8 @@ async fn run_hidden_cmd(script: &Path, cwd: &Path) {
 
 pub fn uninstall(st: &AppState, id: &str) -> Result<(), String> {
     let mut c = st.cfg.lk();
-    let Some(g) = c.installed.iter().find(|g| g.id == id).cloned() else { return Err("nicht installiert".into()) };
-    if st.running.lk().contains_key(id) { return Err("Spiel läuft noch".into()); }
+    let Some(g) = c.installed.iter().find(|g| g.id == id).cloned() else { return Err(crate::config::tr("nicht installiert", "Not installed")) };
+    if st.running.lk().contains_key(id) { return Err(crate::config::tr("Spiel läuft noch", "The game is still running")); }
     let mut remove = vec![g.clone()];
     if g.dependency.is_none() { remove.extend(c.installed.iter().filter(|d| d.dependency.as_deref() == Some(id)).cloned()); }
     let games_dir = c.games_dir();
@@ -236,8 +236,8 @@ pub fn runner_name(st: &AppState) -> Option<String> {
     def.filter(|d| installed.contains(d)).or_else(|| installed.into_iter().next())
 }
 fn runner_path(st: &AppState) -> Result<PathBuf, String> {
-    let name = runner_name(st).ok_or("Kein Proton-Runner installiert – bitte im Runner-Manager einen installieren")?;
-    if !safe_component(&name) { return Err("ungültiger Runner".into()); }
+    let name = runner_name(st).ok_or_else(|| crate::config::tr("Kein Proton-Runner installiert – bitte im Runner-Manager einen installieren", "No Proton runner installed – please install one in the runner manager"))?;
+    if !safe_component(&name) { return Err(crate::config::tr("ungültiger Runner", "Invalid runner")); }
     Ok(runners_dir().join(name))
 }
 
@@ -274,12 +274,12 @@ async fn run_proton(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: &Pat
 }
 
 pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
-    let g = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or("Spiel ist nicht installiert")?;
-    if st.running.lk().contains_key(id) { return Err("Spiel läuft bereits".into()); }
+    let g = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or_else(|| crate::config::tr("Spiel ist nicht installiert", "The game is not installed"))?;
+    if st.running.lk().contains_key(id) { return Err(crate::config::tr("Spiel läuft bereits", "The game is already running")); }
     let dir = PathBuf::from(&g.path);
     let exe_rel: PathBuf = g.exe.replace('\\', "/").split('/').filter(|s| !s.is_empty() && *s != ".." && *s != ".").collect();
     let exe = dir.join(&exe_rel);
-    if !exe.is_file() { return Err(format!("Startdatei nicht gefunden: {}", exe_rel.display())); }
+    if !exe.is_file() { return Err(format!("{}: {}", crate::config::tr("Startdatei nicht gefunden", "Executable not found"), exe_rel.display())); }
     let mut cmd = if IS_LINUX && !g.native {
         proton_command(st, id, &exe.to_string_lossy(), &[], &dir).await?
     } else {
@@ -291,7 +291,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     busy(st, &g.id, false);
     let log_path = base_dir().join("logs").join(format!("game-{}.log", g.id));
     let _ = std::fs::create_dir_all(log_path.parent().unwrap());
-    let log_out = std::fs::File::create(&log_path).map_err(|e| format!("Logdatei: {e}"))?;
+    let log_out = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", crate::config::tr("Logdatei", "Log file")))?;
     let log_err = log_out.try_clone().map_err(|e| e.to_string())?;
     cmd.stdin(Stdio::null()).stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
     #[cfg(unix)] cmd.process_group(0); // eigene Prozessgruppe, damit "Spiel beenden" den ganzen Baum trifft
@@ -313,9 +313,9 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         let failed = !killed && match &status { Ok(s) => !s.success() && secs < 60, Err(_) => true };
         if failed {
             let tail: Vec<String> = std::fs::read_to_string(&log_path).unwrap_or_default().lines().rev().take(12).map(String::from).collect::<Vec<_>>().into_iter().rev().collect();
-            let how = match &status { Ok(s) => s.code().map(|c| format!("Exit-Code {c}")).unwrap_or_else(|| "durch Signal beendet".into()), Err(e) => e.to_string() };
+            let how = match &status { Ok(s) => s.code().map(|c| format!("{} {c}", crate::config::tr("Exit-Code", "exit code"))).unwrap_or_else(|| crate::config::tr("durch Signal beendet", "terminated by signal")), Err(e) => e.to_string() };
             let via = if IS_LINUX && !g.native { " (Proton)" } else { "" };
-            let msg = format!("{} wurde sofort beendet{via}: {how}.", g.name);
+            let msg = if crate::config::is_de() { format!("{} wurde sofort beendet{via}: {how}.", g.name) } else { format!("{} exited immediately{via}: {how}.", g.name) };
             crate::log(&format!("{msg}\n{}", tail.join("\n")));
             let _ = st2.app.emit("game-error", serde_json::json!({"id": g.id, "name": g.name, "message": msg, "log": tail.join("\n"), "log_path": log_path.to_string_lossy()}));
         }
@@ -376,7 +376,7 @@ fn busy(st: &AppState, id: &str, on: bool) {
 pub async fn kill(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let pid = {
         let mut r = st.running.lk();
-        let i = r.get_mut(id).ok_or("Das Spiel läuft nicht")?;
+        let i = r.get_mut(id).ok_or_else(|| crate::config::tr("Das Spiel läuft nicht", "The game is not running"))?;
         i.killed = true;
         i.pid
     };

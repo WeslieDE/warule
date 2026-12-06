@@ -39,15 +39,15 @@ pub async fn list(st: &Arc<AppState>) -> RunnersInfo {
 }
 
 pub async fn install(st: &Arc<AppState>, name: &str, url: &str) -> Result<(), String> {
-    if !safe_component(name) { return Err("ungültiger Runner-Name".into()); }
-    if !url.starts_with("https://github.com/") { return Err("Runner nur von GitHub erlaubt".into()); }
+    if !safe_component(name) { return Err(crate::config::tr("ungültiger Runner-Name", "Invalid runner name")); }
+    if !url.starts_with("https://github.com/") { return Err(crate::config::tr("Runner nur von GitHub erlaubt", "Runners are only allowed from GitHub")); }
     let info = list(st).await;
     let sha = info.available.iter().find(|r| r.name == name && r.url == url).and_then(|r| r.sha256.clone());
     st.enqueue(format!("runner:{name}"), name.into(), Job::Runner { name: name.into(), url: url.into(), sha });
     Ok(())
 }
 pub fn remove(st: &AppState, name: &str) -> Result<(), String> {
-    if !safe_component(name) { return Err("ungültiger Name".into()); }
+    if !safe_component(name) { return Err(crate::config::tr("ungültiger Name", "Invalid name")); }
     let _ = std::fs::remove_dir_all(runners_dir().join(name));
     let mut c = st.cfg.lk();
     if c.default_runner.as_deref() == Some(name) { c.default_runner = installed().into_iter().next(); c.save(); }

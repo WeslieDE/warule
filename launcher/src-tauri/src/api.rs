@@ -7,7 +7,7 @@ use warule_proto::TokenResponse;
 
 impl AppState {
     pub fn server(&self) -> Result<String, String> {
-        self.cfg.lk().server_url.clone().ok_or_else(|| "Kein Server konfiguriert".to_string())
+        self.cfg.lk().server_url.clone().ok_or_else(|| crate::config::tr("Kein Server konfiguriert", "No server configured"))
     }
     fn token(&self) -> Option<String> { self.cfg.lk().access_token.clone() }
 
@@ -17,12 +17,12 @@ impl AppState {
             let c = self.cfg.lk();
             (c.server_url.clone(), c.refresh_token.clone())
         };
-        let (srv, rt) = (srv.ok_or("kein Server")?, rt.ok_or("nicht angemeldet")?);
+        let (srv, rt) = (srv.ok_or_else(|| crate::config::tr("kein Server", "No server configured"))?, rt.ok_or_else(|| crate::config::tr("nicht angemeldet", "Not signed in"))?);
         let r = self.http.post(format!("{srv}/oauth/token")).json(&serde_json::json!({"grant_type": "refresh_token", "refresh_token": rt})).send().await.map_err(|e| e.to_string())?;
         if r.status() == StatusCode::UNAUTHORIZED {
             self.clear_session();
             let _ = self.app.emit("session-expired", ());
-            return Err("Sitzung abgelaufen".into());
+            return Err(crate::config::tr("Sitzung abgelaufen", "Session expired"));
         }
         let t: TokenResponse = r.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
         self.store_tokens(&t);
@@ -46,9 +46,9 @@ impl AppState {
     pub async fn send(&self, build: impl Fn(&reqwest::Client, &str) -> RequestBuilder) -> Result<Response, String> {
         let srv = self.server()?;
         for attempt in 0..2 {
-            let mut rb = build(&self.http, &srv);
+            let mut rb = build(&self.http, &srv).header("Accept-Language", if crate::config::is_de() { "de" } else { "en" });
             if let Some(t) = self.token() { rb = rb.bearer_auth(t); }
-            let r = rb.send().await.map_err(|e| format!("Server nicht erreichbar: {e}"))?;
+            let r = rb.send().await.map_err(|e| format!("{}: {e}", crate::config::tr("Server nicht erreichbar", "Server unreachable")))?;
             if r.status() == StatusCode::UNAUTHORIZED && attempt == 0 && self.cfg.lk().refresh_token.is_some() {
                 self.refresh().await?;
                 continue;

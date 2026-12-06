@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { t, useT } from "../lib/i18n";
 import { AlertTriangle, X } from "lucide-react";
 
 export const reportError = (msg: string) => window.dispatchEvent(new CustomEvent("warule-error", { detail: msg }));
 
 /** Zeigt unerwartete Fehler als Meldung an (statt dass die Oberfläche stehen bleibt oder abstürzt). */
 export default function Toaster() {
+  const tr = useT();
   const [items, setItems] = useState<{ id: number; msg: string }[]>([]);
   useEffect(() => {
     let n = 0;
@@ -14,7 +16,7 @@ export default function Toaster() {
       setTimeout(() => setItems((l) => l.filter((x) => x.id !== id)), 8000);
     };
     const h = (e: Event) => add(String((e as CustomEvent).detail));
-    const onErr = (e: ErrorEvent) => { console.error(e.error ?? e.message); add(e.message || "Unerwarteter Fehler"); };
+    const onErr = (e: ErrorEvent) => { console.error(e.error ?? e.message); add(e.message || t("common.unexpected")); };
     const onRej = (e: PromiseRejectionEvent) => { e.preventDefault(); console.error(e.reason); add(String((e.reason as Error)?.message ?? e.reason)); };
     window.addEventListener("warule-error", h);
     window.addEventListener("error", onErr);
@@ -27,7 +29,7 @@ export default function Toaster() {
         <div key={i.id} className="pointer-events-auto flex items-start gap-3 rounded-card border border-red-500/30 bg-surface/95 p-3 text-sm text-slate-200 shadow-card">
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red-400" aria-hidden />
           <span className="min-w-0 flex-1 break-words">{i.msg}</span>
-          <button aria-label="Schließen" className="text-slate-400 hover:text-white" onClick={() => setItems((l) => l.filter((x) => x.id !== i.id))}><X size={14} /></button>
+          <button aria-label={tr("common.close")} className="text-slate-400 hover:text-white" onClick={() => setItems((l) => l.filter((x) => x.id !== i.id))}><X size={14} /></button>
         </div>
       ))}
     </div>

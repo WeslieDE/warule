@@ -24,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/wg/enroll", post(wg::enroll))
         .route("/ws", get(ws::handler))
         .fallback_service(ServeDir::new(&web_dir).fallback(ServeFile::new(index)))
+        .layer(axum::middleware::from_fn(error::lang_layer))
         .layer(axum::extract::DefaultBodyLimit::disable())
         .layer(TraceLayer::new_for_http())
         .with_state(st);

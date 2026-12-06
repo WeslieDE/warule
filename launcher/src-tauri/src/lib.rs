@@ -70,7 +70,7 @@ fn info(st: &AppState) -> AppInfo {
 #[tauri::command] fn get_state(st: S) -> AppInfo { info(&st) }
 #[tauri::command] fn set_server_url(st: S, url: String) -> R<()> {
     let u = url.trim().trim_end_matches('/').to_string();
-    if !(u.starts_with("http://") || u.starts_with("https://")) { return Err("URL muss mit http:// oder https:// beginnen".into()); }
+    if !(u.starts_with("http://") || u.starts_with("https://")) { return Err(crate::config::tr("URL muss mit http:// oder https:// beginnen", "URL must start with http:// or https://")); }
     let mut c = st.cfg.lk();
     if c.server_url.as_deref() != Some(&u) { c.access_token = None; c.refresh_token = None; c.username = None; c.wg = None; }
     c.server_url = Some(u); c.save(); Ok(())
@@ -81,10 +81,10 @@ fn open_browser(url: &str) -> R<()> {
     {
         let mut c = std::process::Command::new("xdg-open");
         games::clean_std(&mut c);
-        return c.arg(url).spawn().map(|_| ()).map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"));
+        return c.arg(url).spawn().map(|_| ()).map_err(|e| format!("{}: {e}", crate::config::tr("Browser konnte nicht geöffnet werden", "Could not open the browser")));
     }
     #[cfg(not(target_os = "linux"))]
-    open::that(url).map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"))
+    open::that(url).map_err(|e| format!("{}: {e}", crate::config::tr("Browser konnte nicht geöffnet werden", "Could not open the browser")))
 }
 
 #[tauri::command]
@@ -106,13 +106,15 @@ async fn login(st: S<'_>) -> R<AppInfo> {
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             let line = req.lines().next().unwrap_or("");
             let code = line.split_whitespace().nth(1).and_then(|p| p.split_once('?')).and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("code=")).map(String::from));
-            let body = "<html><body style='background:#07090f;color:#e6ebf7;font-family:sans-serif;text-align:center;padding-top:20vh'><h2>Angemeldet</h2><p>Du kannst dieses Fenster schließen und zum Warule Game Launcher zurückkehren.</p></body></html>";
+            let body = format!("<html><head><meta charset='utf-8'></head><body style='background:#07090f;color:#e6ebf7;font-family:sans-serif;text-align:center;padding-top:20vh'><h2>{}</h2><p>{}</p></body></html>",
+                config::tr("Angemeldet", "Signed in"),
+                config::tr("Du kannst dieses Fenster schließen und zum Warule Game Launcher zurückkehren.", "You can close this window and return to the Warule Game Launcher."));
             let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes()).await;
             if let Some(c) = code { return Ok::<String, String>(c); }
         }
     }).await.map_err(|_| "Anmeldung abgelaufen".to_string())??;
     let r = st.http.post(format!("{srv}/oauth/token")).json(&serde_json::json!({"grant_type":"authorization_code","code":code,"code_verifier":verifier,"redirect_uri":redirect})).send().await.map_err(|e| e.to_string())?;
-    if !r.status().is_success() { return Err("Anmeldung fehlgeschlagen".into()); }
+    if !r.status().is_success() { return Err(crate::config::tr("Anmeldung fehlgeschlagen", "Sign-in failed")); }
     let t: TokenResponse = r.json().await.map_err(|e| e.to_string())?;
     st.store_tokens(&t);
     tokio::spawn(wg::ensure(st.clone()));
@@ -128,7 +130,7 @@ async fn logout(st: S<'_>) -> R<()> {
     Ok(())
 }
 #[tauri::command] fn set_install_dir(st: S, path: String) -> R<()> {
-    if !st.cfg.lk().installed.is_empty() { return Err("Es sind bereits Spiele installiert – bitte zuerst deinstallieren".into()); }
+    if !st.cfg.lk().installed.is_empty() { return Err(crate::config::tr("Es sind bereits Spiele installiert – bitte zuerst deinstallieren", "Games are already installed – please uninstall them first")); }
     let mut c = st.cfg.lk(); c.install_dir = Some(path); c.save(); Ok(())
 }
 #[tauri::command] fn set_discord_enabled(st: S, enabled: bool) { let mut c = st.cfg.lk(); c.discord_enabled = enabled; c.save(); }
@@ -146,6 +148,7 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
 #[tauri::command] async fn launch_game(st: S<'_>, id: String) -> R<()> { games::launch(st.inner(), &id).await }
 /// Linux: ist ein Proton-Runner installiert? (Windows: immer true)
+#[tauri::command] fn set_lang(lang: String) { config::set_lang(&lang); }
 #[tauri::command] fn proton_ready(st: S) -> bool { !cfg!(target_os = "linux") || games::runner_name(&st).is_some() }
 #[tauri::command] async fn kill_game(st: S<'_>, id: String) -> R<()> { games::kill(st.inner(), &id).await }
 #[tauri::command] async fn save_status(st: S<'_>, id: String) -> R<games::SaveStatus> { Ok(games::save_status(st.inner(), &id).await) }
@@ -168,14 +171,14 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] async fn friend_remove(st: S<'_>, user_id: i64) -> R<()> { st.simple(Method::DELETE, &format!("/api/friends/{user_id}")).await }
 #[tauri::command] async fn friend_games(st: S<'_>, user_id: i64) -> R<Vec<(String, i64)>> { st.get(&format!("/api/friends/{user_id}/games")).await }
 #[tauri::command] fn send_chat(st: S, to: i64, text: String) -> R<()> {
-    st.ws_tx.lk().as_ref().ok_or("Nicht verbunden")?.send(WsClient::Chat { to, text }).map_err(|e| e.to_string())
+    st.ws_tx.lk().as_ref().ok_or_else(|| crate::config::tr("Nicht verbunden", "Not connected"))?.send(WsClient::Chat { to, text }).map_err(|e| e.to_string())
 }
 
 #[tauri::command] async fn list_runners(st: S<'_>) -> R<runners::RunnersInfo> { Ok(runners::list(st.inner()).await) }
 #[tauri::command] async fn install_runner(st: S<'_>, name: String, url: String) -> R<()> { runners::install(st.inner(), &name, &url).await }
 #[tauri::command] fn remove_runner(st: S, name: String) -> R<()> { runners::remove(&st, &name) }
 #[tauri::command] fn set_default_runner(st: S, name: String) -> R<()> {
-    if !safe_component(&name) { return Err("ungültig".into()); }
+    if !safe_component(&name) { return Err(crate::config::tr("ungültig", "Invalid")); }
     let mut c = st.cfg.lk(); c.default_runner = Some(name); c.save(); Ok(())
 }
 
@@ -208,7 +211,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
+            get_state, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
             wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
             list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
             friend_games, send_chat, list_runners, install_runner, remove_runner, set_default_runner

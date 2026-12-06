@@ -31,5 +31,8 @@ Standard-Datenordner: Windows `%APPDATA%/warule`, Linux `~/.local/warule`.
 ## VPN
 Der Launcher meldet sich automatisch beim Server an und startet den Tunnel (Linux: `wg-quick`, ggf. via `pkexec`; Windows: WireGuard muss installiert sein, UAC-Abfrage).
 
+## Sprachen
+Deutsch und Englisch (Englisch ist Standard; Auswahl nach Systemsprache, im Launcher unter Einstellungen umstellbar). Gilt für Launcher, Website und Server-Fehlermeldungen (Accept-Language).
+
 ## Lizenz
 GPL-3.0-or-later.

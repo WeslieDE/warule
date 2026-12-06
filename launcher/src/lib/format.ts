@@ -1,3 +1,4 @@
+import { t, locale } from "./i18n";
 export function fmtBytes(n: number): string {
   if (!n || n < 0) return "0 B";
   const u = ["B", "KB", "MB", "GB", "TB"];
@@ -7,8 +8,8 @@ export function fmtBytes(n: number): string {
 }
 export const fmtSpeed = (bps: number) => `${(bps / 1048576).toFixed(1)} MB/s`;
 export function fmtPlaytime(sec: number): string {
-  if (!sec) return "0 Min.";
+  if (!sec) return `0 ${t("fmt.min")}`;
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
-  return h > 0 ? `${h} Std. ${m} Min.` : `${Math.max(m, 1)} Min.`;
+  return h > 0 ? `${h} ${t("fmt.hours")} ${m} ${t("fmt.min")}` : `${Math.max(m, 1)} ${t("fmt.min")}`;
 }
-export const fmtDate = (unix: number) => new Date(unix * 1000).toLocaleDateString("de-DE");
+export const fmtDate = (unix: number) => new Date(unix * 1000).toLocaleDateString(locale());
