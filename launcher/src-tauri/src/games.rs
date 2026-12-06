@@ -8,6 +8,28 @@ use warule_proto::{GameKind, GameMeta, PlaytimeReport};
 #[derive(Serialize)]
 pub struct InstalledGame { pub id: String, pub version: String, pub installed_at: i64, pub path: String, pub dlcs: Vec<String>, pub playtime_seconds: i64 }
 
+/// Umgebungsvariablen für Kindprozesse bereinigen: Im AppImage zeigen PYTHONHOME, LD_LIBRARY_PATH, GST_* usw. auf den
+/// Mount des AppImage und würden System-Programme (umu-run/Python, Proton, xdg-open) zerschießen.
+pub fn env_fixups() -> Vec<(String, Option<String>)> {
+    let Ok(appdir) = std::env::var("APPDIR") else { return vec![] };
+    let mut out = vec![];
+    for k in ["APPDIR", "APPIMAGE", "ARGV0", "OWD", "PYTHONHOME", "PYTHONPATH", "PERLLIB", "LD_PRELOAD"] {
+        if std::env::var_os(k).is_some() { out.push((k.to_string(), None)); }
+    }
+    for (k, v) in std::env::vars() {
+        if out.iter().any(|(x, _)| *x == k) || !v.contains(&appdir) { continue; }
+        let kept: Vec<&str> = v.split(':').filter(|p| !p.contains(&appdir) && !p.is_empty()).collect();
+        out.push((k, if kept.is_empty() { None } else { Some(kept.join(":")) }));
+    }
+    out
+}
+pub fn clean_tokio(c: &mut tokio::process::Command) {
+    for (k, v) in env_fixups() { match v { Some(v) => { c.env(k, v); } None => { c.env_remove(k); } } }
+}
+pub fn clean_std(c: &mut std::process::Command) {
+    for (k, v) in env_fixups() { match v { Some(v) => { c.env(k, v); } None => { c.env_remove(k); } } }
+}
+
 pub const IS_LINUX: bool = cfg!(target_os = "linux");
 
 impl AppState {
@@ -227,6 +249,7 @@ async fn proton_command(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: 
         c.arg("run");
         c
     };
+    clean_tokio(&mut c);
     c.arg(exe).args(args).current_dir(cwd)
         .env("STEAM_COMPAT_DATA_PATH", &prefix).env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam_root())
         .env("STEAM_COMPAT_INSTALL_PATH", cwd).env("STEAM_COMPAT_APP_ID", "0").env("SteamAppId", "0")
@@ -256,7 +279,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         proton_command(st, id, &exe.to_string_lossy(), &[], &dir).await?
     } else {
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)); }
-        let mut c = tokio::process::Command::new(&exe); c.current_dir(&dir); c
+        let mut c = tokio::process::Command::new(&exe); clean_tokio(&mut c); c.current_dir(&dir); c
     };
     sync_down(st, &g).await;
     let log_path = base_dir().join("logs").join(format!("game-{}.log", g.id));
@@ -313,5 +336,22 @@ impl AppState {
         let mut c = self.cfg.lk();
         c.pending_playtime = left;
         c.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn env_fixups_strip_appdir() {
+        std::env::set_var("APPDIR", "/tmp/.mount_x");
+        std::env::set_var("PYTHONHOME", "/tmp/.mount_x/usr/");
+        std::env::set_var("WARULE_TEST_PATH", "/tmp/.mount_x/usr/bin:/usr/bin");
+        std::env::set_var("WARULE_TEST_ONLY", "/tmp/.mount_x/lib");
+        let f: std::collections::HashMap<_, _> = env_fixups().into_iter().collect();
+        assert_eq!(f.get("PYTHONHOME"), Some(&None));
+        assert_eq!(f.get("APPDIR"), Some(&None));
+        assert_eq!(f.get("WARULE_TEST_PATH"), Some(&Some("/usr/bin".to_string())));
+        assert_eq!(f.get("WARULE_TEST_ONLY"), Some(&None));
     }
 }

@@ -49,7 +49,8 @@ fn which(n: &str) -> bool { std::env::var_os("PATH").map(|p| std::env::split_pat
 /// wg-quick: System-Version bevorzugen, sonst die im AppImage mitgelieferte (nach ~/.local/warule/bin kopiert, damit root sie lesen kann).
 #[cfg(not(windows))]
 fn quick() -> (String, String) {
-    let path = std::env::var("PATH").unwrap_or_default();
+    let appdir = std::env::var("APPDIR").unwrap_or_default();
+    let path = std::env::var("PATH").unwrap_or_default().split(':').filter(|p| appdir.is_empty() || !p.contains(&appdir)).collect::<Vec<_>>().join(":");
     if which("wg-quick") && which("wg") { return ("wg-quick".into(), path); }
     if let Ok(appdir) = std::env::var("APPDIR") {
         let (src, dst) = (std::path::Path::new(&appdir).join("usr/bin"), base_dir().join("bin"));
@@ -69,6 +70,7 @@ async fn quick_run(action: &str, conf: &std::path::Path) -> bool {
     let (bin, path) = quick();
     for elevate in [false, true] {
         let mut c = if elevate { let mut c = tokio::process::Command::new("pkexec"); c.arg("env"); c } else { tokio::process::Command::new("env") };
+        crate::games::clean_tokio(&mut c);
         let o = c.arg(format!("PATH={path}")).arg(&bin).arg(action).arg(conf).output().await;
         if matches!(&o, Ok(o) if o.status.success()) { return true; }
     }

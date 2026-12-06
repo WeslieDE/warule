@@ -28,13 +28,13 @@ async fn fetch(st: &AppState, repo: &str, kind: &str, pick: fn(&str) -> bool) ->
 }
 
 pub fn installed() -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(runners_dir()).map(|d| d.flatten().filter(|e| e.path().join("proton").exists()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let mut v: Vec<String> = std::fs::read_dir(runners_dir()).map(|d| d.flatten().filter(|e| e.path().join("proton").exists() && {let n = e.file_name().to_string_lossy().to_lowercase(); !n.contains("aarch64") && !n.contains("arm64")}).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     v.sort(); v.reverse(); v
 }
 
 pub async fn list(st: &Arc<AppState>) -> RunnersInfo {
-    let mut available = fetch(st, "GloriousEggroll/proton-ge-custom", "GE-Proton", |n| n.ends_with(".tar.gz") && n.starts_with("GE-Proton")).await;
-    available.extend(fetch(st, "CachyOS/proton-cachyos", "CachyOS", |n| n.ends_with("-x86_64.tar.xz") && !n.contains("v3") && !n.contains("v4") && !n.contains("slr")).await);
+    let mut available = fetch(st, "GloriousEggroll/proton-ge-custom", "GE-Proton", |n| n.ends_with(".tar.gz") && n.starts_with("GE-Proton") && !n.contains("aarch64") && !n.contains("arm64")).await;
+    available.extend(fetch(st, "CachyOS/proton-cachyos", "CachyOS", |n| n.ends_with("-x86_64.tar.xz") && !n.contains("v3") && !n.contains("v4") && !n.contains("slr") && !n.contains("arm")).await);
     RunnersInfo { available, installed: installed(), default: st.cfg.lk().default_runner.clone() }
 }
 

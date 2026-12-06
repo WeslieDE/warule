@@ -75,6 +75,17 @@ fn info(st: &AppState) -> AppInfo {
     c.server_url = Some(u); c.save(); Ok(())
 }
 
+fn open_browser(url: &str) -> R<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut c = std::process::Command::new("xdg-open");
+        games::clean_std(&mut c);
+        return c.arg(url).spawn().map(|_| ()).map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"));
+    }
+    #[cfg(not(target_os = "linux"))]
+    open::that(url).map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"))
+}
+
 #[tauri::command]
 async fn login(st: S<'_>) -> R<AppInfo> {
     let st = st.inner().clone();
@@ -85,7 +96,7 @@ async fn login(st: S<'_>) -> R<AppInfo> {
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr().unwrap().port());
     let url = format!("{srv}/?client_id={CLIENT_ID}&redirect_uri={}&code_challenge={challenge}", urlencoding::encode(&redirect));
-    open::that(&url).map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"))?;
+    open_browser(&url)?;
     let code = tokio::time::timeout(std::time::Duration::from_secs(300), async {
         loop {
             let (mut s, _) = listener.accept().await.map_err(|e| e.to_string())?;
