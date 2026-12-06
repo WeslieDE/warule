@@ -158,6 +158,9 @@ async function gamesTab(){
 }
 
 (async()=>{
+  const showApp=()=>{const l=document.getElementById('landing');if(l)l.remove();app.hidden=false;document.documentElement.classList.remove('lp');document.body.classList.remove('lp')};
+  if(!q.get('client_id')&&!tok&&location.hash!=='#login'){return} // Startseite (landing.js)
+  showApp();
   if(q.get('client_id')){return loginView('login')}
   if(tok){try{const me=await api('/api/me');return me.is_admin?adminView():info(t('Angemeldet als '+me.username+'.'))}catch{sessionStorage.removeItem('wtok');tok=null}}
   loginView('login');

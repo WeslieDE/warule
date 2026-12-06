@@ -23,6 +23,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(routes_games::router())
         .merge(routes_user::router())
         .merge(routes_screenshots::router())
+        .route("/api/site", get(site_info))
         .route("/api/wg/enroll", post(wg::enroll))
         .route("/api/wg/peers", get(wg::peers))
         .route("/ws", get(ws::handler))
@@ -35,4 +36,11 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Warule-Server auf {}", cfg.bind);
     axum::serve(l, app).await?;
     Ok(())
+}
+
+/// Öffentliche Angaben für die Startseite (kein Login nötig); nur http(s)-URLs werden ausgeliefert.
+async fn site_info(axum::extract::State(st): axum::extract::State<state::AppState>) -> axum::Json<serde_json::Value> {
+    let u = st.cfg.releases_url.trim();
+    let ok = u.starts_with("https://") || u.starts_with("http://");
+    axum::Json(serde_json::json!({ "releases_url": if ok { u } else { "" } }))
 }

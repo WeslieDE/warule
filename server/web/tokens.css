@@ -1,0 +1,19 @@
+/* Hallmark · macrostructure: Scroll Story (pinned steps + marquee + path-draw) · tone: atmospheric / playful
+ * theme: custom (Launcher-Palette) · paper #07090f (dark) · accent #2f6bff (cool) · display: Bricolage Grotesque + Inter/Segoe UI */
+@font-face{font-family:"Bricolage Grotesque";src:url("/fonts/bricolage-grotesque.woff2") format("woff2");font-weight:500 800;font-style:normal;font-display:swap}
+:root{
+  --c-base:#07090f; --c-surface:#0b1020; --c-raised:#121a30; --c-raised-2:#18213d;
+  --c-line:rgba(255,255,255,.08); --c-line-strong:rgba(255,255,255,.16);
+  --c-text:#e6ebf7; --c-dim:#8a97b5; --c-faint:#5d6a89;
+  --c-accent:#2f6bff; --c-accent-hi:#5b8cff; --c-accent-soft:rgba(47,107,255,.16); --c-ok:#3ecf8e;
+  --g-zoomies:#ff5a4d; --g-pippin:#ffb878; --g-hollowmere:#3fd0a0; --g-cogwork:#ff8a2b; --g-pennypeak:#d24bff;
+  --font-display:"Bricolage Grotesque","Inter","Segoe UI",system-ui,sans-serif;
+  --font-body:"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+  --text-hero:clamp(2.9rem,8.2vw,7.4rem); --text-h2:clamp(2rem,4.6vw,3.9rem); --text-lead:clamp(1.05rem,1.5vw,1.25rem);
+  --space-1:.25rem; --space-2:.5rem; --space-3:.75rem; --space-4:1rem; --space-6:1.5rem; --space-8:2rem; --space-12:3rem; --space-16:4rem; --space-24:6rem;
+  --r-card:1.1rem; --r-ctl:.8rem;
+  --shadow-card:0 18px 50px rgba(0,0,0,.5); --glow-accent:0 0 70px rgba(47,107,255,.4);
+  --ease-out:cubic-bezier(.22,1,.36,1); --ease-in-out:cubic-bezier(.65,0,.35,1);
+  --dur-reveal:.9s; --dur-ui:.25s;
+  --wrap:min(1240px,100% - 2.5rem);
+}

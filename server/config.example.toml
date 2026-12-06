@@ -1,6 +1,7 @@
 bind = "0.0.0.0:8080"
 data_dir = "/data"
 public_url = "https://warule.example.org"
+releases_url = "https://github.com/OWNER/warule/releases"
 
 [wg]
 enabled = true

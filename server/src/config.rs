@@ -7,6 +7,8 @@ pub struct Config {
     pub data_dir: String,
     /// Öffentliche Basis-URL (für Download-Links), z.B. https://warule.example.org
     pub public_url: String,
+    /// Release-Seite (GitHub) für den Launcher-Download auf der Startseite
+    pub releases_url: String,
     pub wg: WgConfig,
 }
 
@@ -27,6 +29,7 @@ impl Default for Config {
             bind: "0.0.0.0:8080".into(),
             data_dir: "./data".into(),
             public_url: "http://127.0.0.1:8080".into(),
+            releases_url: "https://github.com/WeslieDE/warule/releases".into(),
             wg: WgConfig::default(),
         }
     }
@@ -47,6 +50,7 @@ impl Config {
         if let Ok(v) = std::env::var("WARULE_BIND") { c.bind = v; }
         if let Ok(v) = std::env::var("WARULE_DATA_DIR") { c.data_dir = v; }
         if let Ok(v) = std::env::var("WARULE_PUBLIC_URL") { c.public_url = v.trim_end_matches('/').into(); }
+        if let Ok(v) = std::env::var("WARULE_RELEASES_URL") { c.releases_url = v; }
         if let Ok(v) = std::env::var("WARULE_WG_ENABLED") { c.wg.enabled = v == "1" || v == "true"; }
         if let Ok(v) = std::env::var("WARULE_WG_ENDPOINT") { c.wg.endpoint = v; }
         c
