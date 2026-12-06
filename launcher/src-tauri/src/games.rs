@@ -203,9 +203,13 @@ async fn sync_up(st: &Arc<AppState>, g: &Installed) {
 }
 
 // ---------- Starten ----------
+pub fn runner_name(st: &AppState) -> Option<String> {
+    let installed = crate::runners::installed();
+    let def = st.cfg.lk().default_runner.clone();
+    def.filter(|d| installed.contains(d)).or_else(|| installed.into_iter().next())
+}
 fn runner_path(st: &AppState) -> Result<PathBuf, String> {
-    let name = st.cfg.lk().default_runner.clone().or_else(|| crate::runners::installed().into_iter().next())
-        .ok_or("Kein Proton-Runner installiert – bitte im Runner-Manager einen installieren")?;
+    let name = runner_name(st).ok_or("Kein Proton-Runner installiert – bitte im Runner-Manager einen installieren")?;
     if !safe_component(&name) { return Err("ungültiger Runner".into()); }
     Ok(runners_dir().join(name))
 }
@@ -224,10 +228,14 @@ async fn proton_command(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: 
         c
     };
     c.arg(exe).args(args).current_dir(cwd)
-        .env("STEAM_COMPAT_DATA_PATH", &prefix).env("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+        .env("STEAM_COMPAT_DATA_PATH", &prefix).env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam_root())
         .env("STEAM_COMPAT_INSTALL_PATH", cwd).env("STEAM_COMPAT_APP_ID", "0").env("SteamAppId", "0")
         .env("WINEDLLOVERRIDES", "lsteamclient=d");
     Ok(c)
+}
+fn steam_root() -> PathBuf {
+    let h = dirs::home_dir().unwrap_or_default();
+    [h.join(".local/share/Steam"), h.join(".steam/steam")].into_iter().find(|p| p.exists()).unwrap_or_else(base_dir)
 }
 fn which(n: &str) -> bool { std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(n).is_file())).unwrap_or(false) }
 
@@ -251,8 +259,15 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         let mut c = tokio::process::Command::new(&exe); c.current_dir(&dir); c
     };
     sync_down(st, &g).await;
-    cmd.stdin(Stdio::null());
-    let mut child = cmd.spawn().map_err(|e| format!("Start fehlgeschlagen: {e}"))?;
+    let log_path = base_dir().join("logs").join(format!("game-{}.log", g.id));
+    let _ = std::fs::create_dir_all(log_path.parent().unwrap());
+    let log_out = std::fs::File::create(&log_path).map_err(|e| format!("Logdatei: {e}"))?;
+    let log_err = log_out.try_clone().map_err(|e| e.to_string())?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
+    let mut child = cmd.spawn().map_err(|e| {
+        let how = if IS_LINUX && !g.native { "Proton/umu-run konnte nicht gestartet werden" } else { "Start fehlgeschlagen" };
+        format!("{how}: {e}")
+    })?;
     st.running.lk().insert(id.to_string(), ());
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
@@ -260,8 +275,18 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let st2 = st.clone();
     tokio::spawn(async move {
         let started = std::time::Instant::now();
-        let _ = child.wait().await;
+        let status = child.wait().await;
         let secs = started.elapsed().as_secs() as i64;
+        // Schnell und mit Fehlercode beendet = Start fehlgeschlagen -> Meldung mit letzter Ausgabe
+        let failed = match &status { Ok(s) => !s.success() && secs < 60, Err(_) => true };
+        if failed {
+            let tail: Vec<String> = std::fs::read_to_string(&log_path).unwrap_or_default().lines().rev().take(12).map(String::from).collect::<Vec<_>>().into_iter().rev().collect();
+            let how = match &status { Ok(s) => s.code().map(|c| format!("Exit-Code {c}")).unwrap_or_else(|| "durch Signal beendet".into()), Err(e) => e.to_string() };
+            let via = if IS_LINUX && !g.native { " (Proton)" } else { "" };
+            let msg = format!("{} wurde sofort beendet{via}: {how}.", g.name);
+            crate::log(&format!("{msg}\n{}", tail.join("\n")));
+            let _ = st2.app.emit("game-error", serde_json::json!({"id": g.id, "name": g.name, "message": msg, "log": tail.join("\n"), "log_path": log_path.to_string_lossy()}));
+        }
         st2.running.lk().remove(&g.id);
         sync_up(&st2, &g).await;
         {

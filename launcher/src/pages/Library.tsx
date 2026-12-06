@@ -7,7 +7,7 @@ import { Empty, ErrorBox } from "../components/ui";
 import GameCard from "../components/GameCard";
 
 export default function Library() {
-  const { installed, games, running, wishlist, go, setBg, reloadGames, refreshAll } = useApp();
+  const { installed, games, running, wishlist, go, setBg, reloadGames, refreshAll, protonReady, needsProton } = useApp();
   const [sel, setSel] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const list = installed.filter((i) => games.find((g) => g.id === i.id)?.kind !== "dlc");
@@ -17,6 +17,7 @@ export default function Library() {
 
   useEffect(() => { refreshAll(); }, [refreshAll]); // bei jedem Aufruf still im Hintergrund aktualisieren
 
+  const blocked = needsProton(curGame) && !protonReady;
   const wished = games.filter((g) => wishlist.includes(g.id));
   const play = async () => {
     if (!cur) return;
@@ -54,9 +55,10 @@ export default function Library() {
               <div className="mt-5 flex gap-3">
                 {running.includes(cur.id)
                   ? <button className="btn-ghost px-10 py-3.5 text-lg" disabled><Loader2 className="animate-spin" size={20} />Läuft</button>
-                  : <button className="btn-primary px-10 py-3.5 text-lg" onClick={play}><Play size={20} />Spielen</button>}
+                  : <button className="btn-primary px-10 py-3.5 text-lg disabled:cursor-not-allowed disabled:opacity-40" onClick={play} disabled={blocked} title={blocked ? "Kein Proton-Runner installiert" : undefined}><Play size={20} />Spielen</button>}
                 <button className="btn-ghost" onClick={() => go("library", cur.id)}>Spieleseite</button>
               </div>
+              {blocked && <p className="mt-3 text-sm text-amber-300">Zum Starten ist ein Proton-Runner nötig. <button className="underline" onClick={() => go("runners")}>Im Runner-Manager installieren</button></p>}
               <div className="mt-3 max-w-md"><ErrorBox msg={err} /></div>
             </section>
           )}

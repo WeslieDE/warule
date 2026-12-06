@@ -8,7 +8,7 @@ import { reportError } from "../components/Toaster";
 import { ConfirmDialog, ErrorBox, Lightbox, ProgressBar } from "../components/ui";
 
 export default function GamePage({ id }: { id: string }) {
-  const { games, installed, running, wishlist, setWishlist, downloads, app, go, setBg, reloadGames, nav } = useApp();
+  const { games, installed, running, wishlist, setWishlist, downloads, app, go, setBg, reloadGames, nav, protonReady, needsProton } = useApp();
   const game = games.find((g) => g.id === id);
   const [stats, setStats] = useState<GameStats | null>(null);
   const [wishFriends, setWishFriends] = useState<string[]>([]);
@@ -44,10 +44,11 @@ export default function GamePage({ id }: { id: string }) {
     else { await api.wishlistAdd(id); setWishlist([...wishlist, id]); }
   });
 
+  const blocked = needsProton(game) && !protonReady;
   let main;
   if (isRunning) main = <button className="btn-ghost px-8 py-3 text-base" disabled><Loader2 size={18} className="animate-spin" />Läuft</button>;
   else if (dl) main = <button className="btn-ghost px-8 py-3 text-base" onClick={() => go("downloads")}>{dl.state === "queued" ? "In Warteschlange" : "Wird geladen"} ({dl.total ? Math.round((dl.received / dl.total) * 100) : 0}%)</button>;
-  else if (inst) main = <button className="btn-primary px-8 py-3 text-base" onClick={() => run(() => api.launchGame(id))}><Play size={18} />Spielen</button>;
+  else if (inst) main = <button className="btn-primary px-8 py-3 text-base disabled:cursor-not-allowed disabled:opacity-40" disabled={blocked} title={blocked ? "Kein Proton-Runner installiert" : undefined} onClick={() => run(() => api.launchGame(id))}><Play size={18} />Spielen</button>;
   else main = <button className="btn-primary px-8 py-3 text-base" onClick={() => run(() => api.installGame(id))}><Download size={18} />Installieren</button>;
 
   return (
@@ -71,6 +72,9 @@ export default function GamePage({ id }: { id: string }) {
           {inst && !isRunning && <button className="btn-danger" onClick={() => setConfirm(true)}><Trash2 size={16} />Deinstallieren</button>}
         </div>
         {dl && <div className="mt-4 max-w-sm"><ProgressBar value={dl.total ? dl.received / dl.total : 0} paused={dl.state === "paused"} /></div>}
+        {inst && blocked && (
+          <p className="mt-3 text-sm text-amber-300">Zum Starten ist ein Proton-Runner nötig. <button className="underline" onClick={() => go("runners")}>Im Runner-Manager installieren</button></p>
+        )}
         <div className="mt-3 max-w-xl"><ErrorBox msg={err} /></div>
         {wishFriends.length > 0 && (
           <p className="mt-4 text-sm text-slate-400"><Heart size={13} className="mr-1 inline" />Auf der Wunschliste von: <span className="text-slate-200">{wishFriends.join(", ")}</span></p>

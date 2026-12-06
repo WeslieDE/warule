@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, on } from "./api";
-import type { AppState, ChatMsg, DownloadItem, Friend, FriendRequest, GameMeta, InstalledGame } from "./types";
+import type { GameErrorEvent, AppState, ChatMsg, DownloadItem, Friend, FriendRequest, GameMeta, InstalledGame } from "./types";
 
 export type Page = "store" | "library" | "friends" | "downloads" | "runners" | "settings";
 export const ACTIVE_STATES = ["queued", "downloading", "paused", "extracting", "installing"];
@@ -28,6 +28,11 @@ interface Ctx {
   setBg: (u: string | null) => void;
   gameName: (id: string) => string;
   reloadGames: () => Promise<void>;
+  /** Linux: ist ein Proton-Runner installiert? (Windows: immer true) */
+  protonReady: boolean;
+  needsProton: (g: { linux: boolean } | undefined) => boolean;
+  gameError: GameErrorEvent | null;
+  clearGameError: () => void;
   /** Lädt Spiele, Wunschliste und Installationen asynchron im Hintergrund neu (ohne Ladezustand). */
   refreshAll: () => void;
 }
@@ -50,6 +55,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [nav, setNav] = useState<{ page: Page; gameId: string | null }>({ page: "store", gameId: null });
   const [bg, setBg] = useState<string | null>(null);
   const activeChat = useRef<number | null>(null);
+  const [protonReady, setProtonReady] = useState(true);
+  const [gameError, setGameError] = useState<GameErrorEvent | null>(null);
+  const refreshProton = useCallback(() => { api.protonReady().then(setProtonReady).catch(() => {}); }, []);
 
   const reloadApp = useCallback(async () => {
     try { setApp(await api.getState()); } catch { /* keine Tauri-Runtime */ }
@@ -62,7 +70,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const [i, r] = await Promise.allSettled([api.listInstalled(), api.runningGames()]);
     if (i.status === "fulfilled") setInstalled(i.value);
     if (r.status === "fulfilled") setRunning(r.value);
-  }, []);
+    refreshProton();
+  }, [refreshProton]);
   const refreshAll = useCallback(() => {
     api.listGames().then(setGames).catch(() => {});
     api.wishlist().then(setWishlist).catch(() => {});
@@ -86,6 +95,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       on("friends", setFriends),
       on("friend-requests-changed", reloadRequests),
       on("games-changed", reloadGames),
+      on("game-error", setGameError),
       on("session-expired", () => { setApp((a) => (a ? { ...a, logged_in: false } : a)); }),
       on("chat", (m) => {
         setChats((c) => ({ ...c, [m.from]: [...(c[m.from] ?? []), { mine: false, text: m.text, ts: Date.now() }] }));
@@ -107,9 +117,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ctx>(() => ({
     app, ready, setApp, reloadApp, games, installed, running, wishlist, setWishlist, downloads, friends, requests,
-    chats, unread, addOwnChat, setActiveChat, nav, go, bg, setBg, gameName, reloadGames, refreshAll,
+    chats, unread, addOwnChat, setActiveChat, nav, go, bg, setBg, gameName, reloadGames, refreshAll, protonReady, gameError, clearGameError: () => setGameError(null),
+    needsProton: (g) => app?.os === "linux" && !!g && !g.linux,
   }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread,
-    addOwnChat, setActiveChat, nav, go, bg, gameName, reloadGames, refreshAll]);
+    addOwnChat, setActiveChat, nav, go, bg, gameName, reloadGames, refreshAll, protonReady, gameError]);
 
   return <C.Provider value={value}>{children}</C.Provider>;
 }

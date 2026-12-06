@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useApp } from "./lib/store";
 import Sidebar from "./components/Sidebar";
-import { Spinner } from "./components/ui";
+import { Modal, Spinner } from "./components/ui";
 import Login from "./pages/Login";
 import Store from "./pages/Store";
 import GamePage from "./pages/GamePage";
@@ -15,7 +15,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import defaultBg from "./assets/bg-default.jpg";
 
 export default function App() {
-  const { app, ready, nav, bg, go } = useApp();
+  const { app, ready, nav, bg, go, gameError, clearGameError } = useApp();
   if (!ready) return <div className="grid h-full place-items-center"><Spinner className="text-accent" /></div>;
   if (!app?.logged_in) return <><Login /><Toaster /></>;
 
@@ -43,6 +43,17 @@ export default function App() {
         </AnimatePresence>
       </main>
       <Toaster />
+      <Modal open={!!gameError} onClose={clearGameError} label="Spielstart fehlgeschlagen">
+        {gameError && (
+          <div className="card w-[34rem] max-w-full p-6">
+            <h2 className="text-lg font-bold text-white">Spielstart fehlgeschlagen</h2>
+            <p className="mt-2 text-sm text-red-300">{gameError.message}</p>
+            {gameError.log && <pre className="mt-3 max-h-56 overflow-auto rounded-ctl bg-black/40 p-3 text-xs text-slate-300 whitespace-pre-wrap">{gameError.log}</pre>}
+            <p className="mt-2 break-all text-xs text-slate-500">Log: {gameError.log_path}</p>
+            <div className="mt-5 flex justify-end"><button className="btn-primary" onClick={clearGameError}>Schließen</button></div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

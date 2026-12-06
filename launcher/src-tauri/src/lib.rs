@@ -133,6 +133,8 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
 #[tauri::command] async fn launch_game(st: S<'_>, id: String) -> R<()> { games::launch(st.inner(), &id).await }
+/// Linux: ist ein Proton-Runner installiert? (Windows: immer true)
+#[tauri::command] fn proton_ready(st: S) -> bool { !cfg!(target_os = "linux") || games::runner_name(&st).is_some() }
 #[tauri::command] fn running_games(st: S) -> Vec<String> { st.running.lk().keys().cloned().collect() }
 
 #[tauri::command] fn list_downloads(st: S) -> Vec<downloads::DownloadItem> { st.dl_items() }
@@ -192,7 +194,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
+            get_state, proton_ready, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
             wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
             list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
             friend_games, send_chat, list_runners, install_runner, remove_runner, set_default_runner

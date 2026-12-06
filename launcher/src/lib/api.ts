@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent,
+  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent,
 } from "./types";
 
 export const api = {
   getState: () => invoke<AppState>("get_state"),
+  protonReady: () => invoke<boolean>("proton_ready"),
   setServerUrl: (url: string) => invoke<void>("set_server_url", { url }),
   login: () => invoke<AppState>("login"),
   logout: () => invoke<void>("logout"),
@@ -49,6 +50,7 @@ export interface EventMap {
   friends: Friend[];
   "friend-requests-changed": null;
   chat: ChatEvent;
+  "game-error": GameErrorEvent;
   "games-changed": null;
   "session-expired": null;
 }
