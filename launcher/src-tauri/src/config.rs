@@ -13,6 +13,8 @@ pub struct Installed {
     pub native: bool,
     pub exe: String,
     pub save_path: String,
+    #[serde(default)]
+    pub screenshot_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -39,12 +41,15 @@ pub struct Config {
     pub pending_playtime: Vec<(String, i64)>,
     pub save_hash: HashMap<String, String>,
     pub wg: Option<WgLocal>,
+    #[serde(default = "yes")]
+    pub share_screenshots: bool,
 }
+fn yes() -> bool { true }
 impl Default for Config {
     fn default() -> Self {
         Self { server_url: None, access_token: None, refresh_token: None, username: None, is_admin: false, install_dir: None,
             discord_enabled: true, default_runner: None, installed: vec![], playtime: Default::default(),
-            pending_playtime: vec![], save_hash: Default::default(), wg: None }
+            pending_playtime: vec![], save_hash: Default::default(), wg: None, share_screenshots: true }
     }
 }
 

@@ -28,13 +28,13 @@ fn valid_id(s: &str) -> bool {
 
 #[derive(sqlx::FromRow)]
 struct Row {
-    id: String, name: String, description: String, kind: String, dependency: Option<String>, save_path: String,
+    id: String, name: String, description: String, kind: String, dependency: Option<String>, save_path: String, screenshot_paths: String,
     exe_windows: String, exe_linux: String, install_subdir: String, version: String,
     background_file: Option<String>, trailer_file: Option<String>, zip_windows: Option<String>, zip_linux: Option<String>,
     ext_zip_windows: Option<String>, ext_zip_linux: Option<String>,
     ext_sha_windows: Option<String>, ext_sha_linux: Option<String>, ext_size_windows: Option<i64>, ext_size_linux: Option<i64>,
 }
-const COLS: &str = "id,name,description,kind,dependency,save_path,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
+const COLS: &str = "id,name,description,kind,dependency,save_path,screenshot_paths,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
 
 async fn fsize(db: &SqlitePool, h: &Option<String>) -> u64 {
     match h {
@@ -65,6 +65,7 @@ async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
         kind: if r.kind == "dlc" { GameKind::Dlc } else { GameKind::Game },
         dependency: r.dependency.filter(|s| !s.is_empty()),
         id: r.id, name: r.name, description: r.description, save_path: r.save_path,
+        screenshot_paths: r.screenshot_paths.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
         exe_windows: r.exe_windows, exe_linux: r.exe_linux, install_subdir: r.install_subdir, version: r.version,
     })
 }
@@ -174,9 +175,9 @@ async fn upsert(AdminUser(_a): AdminUser, State(st): State<AppState>, mut mp: Mu
     if exists.is_none() {
         sqlx::query("INSERT INTO games(id,name,created_at) VALUES(?,?,?)").bind(&id).bind(g("name")).bind(now()).execute(&st.db).await?;
     }
-    sqlx::query("UPDATE games SET name=?,description=?,kind=?,dependency=?,save_path=?,exe_windows=?,exe_linux=?,install_subdir=?,version=? WHERE id=?")
+    sqlx::query("UPDATE games SET name=?,description=?,kind=?,dependency=?,save_path=?,screenshot_paths=?,exe_windows=?,exe_linux=?,install_subdir=?,version=? WHERE id=?")
         .bind(g("name")).bind(g("description")).bind(kind).bind(if kind == "dlc" { Some(dep) } else { None })
-        .bind(g("save_path")).bind(g("exe_windows")).bind(g("exe_linux")).bind(g("install_subdir")).bind(g("version")).bind(&id)
+        .bind(g("save_path")).bind(g("screenshot_paths").lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")).bind(g("exe_windows")).bind(g("exe_linux")).bind(g("install_subdir")).bind(g("version")).bind(&id)
         .execute(&st.db).await?;
     for (col, v) in [("background_file", bg), ("trailer_file", tr)] {
         if let Some(h) = v { sqlx::query(&format!("UPDATE games SET {col}=? WHERE id=?")).bind(h).bind(&id).execute(&st.db).await?; }

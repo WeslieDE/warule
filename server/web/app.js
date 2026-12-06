@@ -124,7 +124,8 @@ async function gamesTab(){
     <div class="grid2"><div><label>GameID (a-z, 0-9, . _ -)</label><input name="id" required></div><div><label>Name</label><input name="name" required></div>
     <div><label>Typ</label><select name="kind"><option value="game">Hauptspiel</option><option value="dlc">DLC</option></select></div><div><label>Abhängigkeit (GameID des Hauptspiels, nur DLC)</label><input name="dependency"></div>
     <div><label>Version</label><input name="version" value="1.0"></div><div><label>Unterordner (DLC)</label><input name="install_subdir"></div>
-    <div><label>Savegame-Pfad (relativ zum Spielordner)</label><input name="save_path"></div><div></div>
+    <div><label>Savegame-Pfad (relativ zum Spielordner)</label><input name="save_path"></div>
+    <div><label>Screenshot-Ordner (einer pro Zeile; Platzhalter %APPDATA% %LOCALAPPDATA% %DOCUMENTS% %USERPROFILE% %HOME% %GAMEDIR%)</label><textarea name="screenshot_paths" rows="3" placeholder="%DOCUMENTS%/MyGame/Screenshots&#10;~/.local/share/MyGame/screens"></textarea></div>
     <div><label>Start-Datei Windows</label><input name="exe_windows"></div><div><label>Start-Datei Linux</label><input name="exe_linux"></div></div>
     <label>Beschreibung</label><textarea name="description" rows="4"></textarea>
     <div class="grid2"><div><label>Hintergrundbild</label><input type="file" name="background" accept="image/*"></div><div><label>Trailer (mp4/webm)</label><input type="file" name="trailer" accept="video/mp4,video/webm"></div>
@@ -139,7 +140,7 @@ async function gamesTab(){
     c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm(t('Spiel (und DLCs) löschen?')))api('/api/admin/games/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
     c.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{
       const g=l.find(x=>x.id===b.dataset.e),f=$('#gf');
-      for(const k of['id','name','kind','dependency','version','install_subdir','save_path','exe_windows','exe_linux','description'])f.elements[k].value=g[k]??'';
+      for(const k of['id','name','kind','dependency','version','install_subdir','save_path','screenshot_paths','exe_windows','exe_linux','description'])f.elements[k].value=k==='screenshot_paths'?(g[k]||[]).join('\n'):(g[k]??'');
       f.scrollIntoView({behavior:'smooth'});
     });
     $('#gf').onsubmit=e=>{

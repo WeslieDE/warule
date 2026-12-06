@@ -97,7 +97,7 @@ pub async fn finish_install(st: &Arc<AppState>, meta: &GameMeta, target: &Path, 
     c.installed.push(Installed {
         id: meta.id.clone(), name: meta.name.clone(), version: meta.version.clone(), installed_at: now(),
         path: target.to_string_lossy().into(), dependency: if meta.kind == GameKind::Dlc { meta.dependency.clone() } else { None },
-        native, exe: if native && IS_LINUX { meta.exe_linux.clone() } else { meta.exe_windows.clone() }, save_path: meta.save_path.clone(),
+        native, exe: if native && IS_LINUX { meta.exe_linux.clone() } else { meta.exe_windows.clone() }, save_path: meta.save_path.clone(), screenshot_paths: meta.screenshot_paths.clone(),
     });
     c.save();
     Ok(())
@@ -302,6 +302,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     st.running.lk().insert(id.to_string(), RunInfo { pid: child.id().unwrap_or(0), killed: false });
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
+    crate::screenshots::on_start(st, id);
     let _ = st.app.emit("games-changed", ());
     let st2 = st.clone();
     tokio::spawn(async move {
@@ -320,6 +321,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
             let _ = st2.app.emit("game-error", serde_json::json!({"id": g.id, "name": g.name, "message": msg, "log": tail.join("\n"), "log_path": log_path.to_string_lossy()}));
         }
         st2.running.lk().remove(&g.id);
+        crate::screenshots::on_stop(&st2);
         busy(&st2, &g.id, true);
         sync_up(&st2, &g).await;
         busy(&st2, &g.id, false);

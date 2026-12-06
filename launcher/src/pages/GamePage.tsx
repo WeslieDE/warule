@@ -1,13 +1,52 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, PlayCircle, Skull, Download, Play, Heart, Trash2, Monitor, Terminal, Clock, Users, Loader2 } from "lucide-react";
-import { api, errMsg } from "../lib/api";
+import { ArrowLeft, Camera, Images, PlayCircle, Skull, Download, Play, Heart, Trash2, Monitor, Terminal, Clock, Users, Loader2 } from "lucide-react";
+import { api, errMsg, on } from "../lib/api";
 import { ACTIVE_STATES, useApp } from "../lib/store";
-import type { GameStats } from "../lib/types";
+import type { ActivityItem, GameStats } from "../lib/types";
 import { useT } from "../lib/i18n";
-import { fmtBytes, fmtPlaytime } from "../lib/format";
+import { fmtAgo, fmtBytes, fmtPlaytime } from "../lib/format";
 import { reportError } from "../components/Toaster";
 import CloudSave from "../components/CloudSave";
+import { ShotThumb, ShotViewer, type ShotItem } from "../components/Shots";
 import { ConfirmDialog, ErrorBox, Lightbox, ProgressBar } from "../components/ui";
+
+function Activity({ id }: { id: string }) {
+  const t = useT();
+  const { app, openGallery } = useApp();
+  const [items, setItems] = useState<ActivityItem[]>([]);
+  const [idx, setIdx] = useState<number | null>(null);
+  useEffect(() => {
+    const load = () => api.gameActivity(id).then(setItems).catch(() => setItems([]));
+    load();
+    return on("screenshots-changed", load);
+  }, [id]);
+  const shots: ShotItem[] = items.filter((a) => a.kind === "screenshot" && a.ref_id !== null)
+    .map((a) => ({ key: `s${a.ref_id}`, game_id: a.game_id, taken_at: a.created_at, username: a.username, mine: a.username === app?.username, serverId: a.ref_id! }));
+  return (
+    <section>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-white">{t("activity.title")}</h2>
+        <button className="btn-ghost" onClick={() => openGallery(id)}><Images size={15} />{t("activity.allShots")}</button>
+      </div>
+      {items.length === 0 ? <p className="card p-4 text-sm text-slate-400">{t("activity.empty")}</p> : (
+        <ul className="space-y-2">
+          {items.map((a) => {
+            const me = a.username === app?.username;
+            const text = t(`activity.${a.kind}${me ? ".me" : ""}`, { name: a.username, n: a.value ?? 0 });
+            const si = shots.findIndex((s) => s.serverId === a.ref_id);
+            return (
+              <li key={a.id} className="card p-3">
+                <div className="flex items-baseline justify-between gap-3 text-sm"><span className="text-slate-200">{text}</span><span className="shrink-0 text-xs text-slate-500">{fmtAgo(a.created_at)}</span></div>
+                {a.kind === "screenshot" && si >= 0 && <div className="mt-2 max-w-xs"><ShotThumb item={shots[si]} onOpen={() => setIdx(si)} /></div>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <ShotViewer items={shots} index={idx} onIndex={setIdx} onClose={() => setIdx(null)} />
+    </section>
+  );
+}
 
 export default function GamePage({ id }: { id: string }) {
   const t = useT();
@@ -50,7 +89,8 @@ export default function GamePage({ id }: { id: string }) {
 
   const blocked = needsProton(game) && !protonReady;
   let main;
-  if (isRunning) main = <button className="btn-danger px-8 py-3 text-base" onClick={() => setKillAsk(true)}><Skull size={18} />{t("game.quit")}</button>;
+  if (isRunning) main = <><button className="btn-danger px-8 py-3 text-base" onClick={() => setKillAsk(true)}><Skull size={18} />{t("game.quit")}</button>
+    <button className="btn-ghost py-3" title={t("shots.takeHint")} onClick={() => run(() => api.takeScreenshot(id))}><Camera size={18} />{t("shots.take")} <kbd className="rounded bg-white/10 px-1.5 text-xs">F12</kbd></button></>;
   else if (dl) main = <button className="btn-ghost px-8 py-3 text-base" onClick={() => go("downloads")}>{dl.state === "queued" ? t("game.queued") : t("game.downloading")} ({dl.total ? Math.round((dl.received / dl.total) * 100) : 0}%)</button>;
   else if (inst) main = <button className="btn-primary px-8 py-3 text-base disabled:cursor-not-allowed disabled:opacity-40" disabled={blocked} title={blocked ? t("common.noProton") : undefined} onClick={() => run(() => api.launchGame(id))}><Play size={18} />{t("common.play")}</button>;
   else main = <button className="btn-primary px-8 py-3 text-base" onClick={() => run(() => api.installGame(id))}><Download size={18} />{t("game.install")}</button>;
@@ -113,6 +153,7 @@ export default function GamePage({ id }: { id: string }) {
               </div>
             </section>
           )}
+          <Activity id={id} />
           {dlcs.length > 0 && (
             <section>
               <h2 className="mb-3 text-lg font-bold text-white">{t("game.dlc")}</h2>

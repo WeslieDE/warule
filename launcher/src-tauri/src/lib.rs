@@ -1,4 +1,4 @@
-mod api; mod config; mod downloads; mod games; mod runners; mod social; mod wg;
+mod api; mod config; mod downloads; mod games; mod runners; mod screenshots; mod social; mod wg;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use config::*;
@@ -7,7 +7,7 @@ use reqwest::Method;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, sync::{Arc, Mutex}};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener, sync::mpsc::UnboundedSender};
 use warule_proto::*;
 
@@ -53,18 +53,20 @@ pub struct AppState {
     pub friends: Mutex<Vec<Friend>>,
     pub games_cache: Mutex<Vec<GameMeta>>,
     pub discord: Mutex<Option<discord_rich_presence::DiscordIpcClient>>,
+    pub shots: Mutex<Vec<screenshots::Shot>>,
+    pub shots_busy: std::sync::atomic::AtomicBool,
 }
 type S<'a> = State<'a, Arc<AppState>>;
 type R<T> = Result<T, String>;
 
 #[derive(Serialize)]
-struct AppInfo { server_url: Option<String>, logged_in: bool, username: Option<String>, is_admin: bool, os: &'static str, portable: bool, install_dir: String, discord_enabled: bool, version: &'static str }
+struct AppInfo { server_url: Option<String>, logged_in: bool, username: Option<String>, is_admin: bool, os: &'static str, portable: bool, install_dir: String, discord_enabled: bool, share_screenshots: bool, version: &'static str }
 
 fn info(st: &AppState) -> AppInfo {
     let c = st.cfg.lk();
     AppInfo { server_url: c.server_url.clone(), logged_in: c.access_token.is_some(), username: c.username.clone(), is_admin: c.is_admin,
         os: if cfg!(windows) { "windows" } else { "linux" }, portable: portable(), install_dir: c.games_dir().to_string_lossy().into(),
-        discord_enabled: c.discord_enabled, version: env!("CARGO_PKG_VERSION") }
+        discord_enabled: c.discord_enabled, share_screenshots: c.share_screenshots, version: env!("CARGO_PKG_VERSION") }
 }
 
 #[tauri::command] fn get_state(st: S) -> AppInfo { info(&st) }
@@ -143,6 +145,18 @@ async fn logout(st: S<'_>) -> R<()> {
 #[tauri::command] async fn wishlist_friends(st: S<'_>, id: String) -> R<Vec<String>> { st.get(&format!("/api/wishlist/{}/friends", enc(&id))).await }
 fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 
+#[tauri::command] fn set_share_screenshots(st: S, enabled: bool) { let mut c = st.cfg.lk(); c.share_screenshots = enabled; c.save(); }
+#[tauri::command] fn list_screenshots(st: S, game: Option<String>) -> Vec<screenshots::Shot> { screenshots::list(&st, game) }
+#[tauri::command] async fn take_screenshot(st: S<'_>, id: String) -> R<()> { screenshots::take(st.inner(), &id).await.map(|_| ()) }
+#[tauri::command] async fn delete_screenshot(st: S<'_>, id: String, delete_original: bool) -> R<()> { screenshots::delete(&st, &id, delete_original).await }
+#[tauri::command] fn open_screenshot(st: S, id: String) -> R<()> { screenshots::open_original(&st, &id) }
+#[tauri::command] async fn shared_screenshots(st: S<'_>, game: Option<String>) -> R<Vec<ScreenshotInfo>> {
+    let q = game.map(|g| format!("?game={}", enc(&g))).unwrap_or_default();
+    st.get(&format!("/api/screenshots{q}")).await
+}
+#[tauri::command] async fn screenshot_image(st: S<'_>, id: i64) -> R<String> { screenshots::fetch_image(&st, id).await }
+#[tauri::command] async fn game_activity(st: S<'_>, id: String) -> R<Vec<ActivityItem>> { st.get(&format!("/api/games/{}/activity", enc(&id))).await }
+
 #[tauri::command] fn list_installed(st: S) -> Vec<games::InstalledGame> { st.list_installed() }
 #[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
@@ -186,13 +200,29 @@ pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     std::panic::set_hook(Box::new(|info| log(&format!("PANIC: {info}"))));
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, _sc, ev| {
+            if ev.state() != tauri_plugin_global_shortcut::ShortcutState::Pressed { return; }
+            let st = app.state::<Arc<AppState>>().inner().clone();
+            let id = st.running.lk().keys().next().cloned();
+            if let Some(id) = id {
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = screenshots::take(&st, &id).await {
+                        log(&format!("Screenshot fehlgeschlagen: {e}"));
+                        let _ = st.app.emit("screenshot-error", e);
+                    }
+                });
+            }
+        }).build())
         .setup(|app| {
             let st = Arc::new(AppState {
                 app: app.handle().clone(), cfg: Mutex::new(Config::load()),
                 http: reqwest::Client::builder().user_agent("warule-launcher").connect_timeout(std::time::Duration::from_secs(15)).build().unwrap(),
                 refresh_lock: Default::default(), downloads: Default::default(), dl_notify: Default::default(), running: Default::default(), saves_busy: Default::default(),
                 ws_tx: Default::default(), presence: Default::default(), friends: Default::default(), games_cache: Default::default(), discord: Default::default(),
+                shots: Mutex::new(screenshots::load_index()), shots_busy: Default::default(),
             });
+            let _ = std::fs::create_dir_all(screenshots::dir());
+            let _ = app.asset_protocol_scope().allow_directory(screenshots::dir(), true);
             app.manage(st.clone());
             { let s = st.clone(); supervised("downloads", move || downloads::worker(s.clone())); }
             { let s = st.clone(); supervised("websocket", move || social::ws_loop(s.clone())); }
@@ -214,7 +244,7 @@ pub fn run() {
             get_state, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
             wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
             list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
-            friend_games, send_chat, list_runners, install_runner, remove_runner, set_default_runner
+            friend_games, send_chat, set_share_screenshots, list_screenshots, take_screenshot, delete_screenshot, open_screenshot, shared_screenshots, screenshot_image, game_activity, list_runners, install_runner, remove_runner, set_default_runner
         ])
         .build(tauri::generate_context!())
         .expect("Tauri-Start fehlgeschlagen")

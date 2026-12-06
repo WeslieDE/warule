@@ -4,7 +4,7 @@ Alle Aufrufe per `invoke(name, args)` aus `@tauri-apps/api/core`; Events per `li
 Argument-Namen in camelCase. Rückgabeobjekte: snake_case-Felder wie unten. Fehler = rejected Promise mit String.
 
 ## Typen
-GameMeta { id, name, description, kind:"game"|"dlc", dependency:string|null, save_path, windows:bool, linux:bool,
+GameMeta { id, name, description, kind:"game"|"dlc", dependency:string|null, save_path, screenshot_paths:string[], windows:bool, linux:bool,
   exe_windows, exe_linux, install_subdir, version, background_url:string|null, trailer_url:string|null,
   screenshots:string[], download_windows:string|null, download_linux:string|null, size_windows:number, size_linux:number }
 GameStats { total_seconds, my_seconds, friends:[{username, seconds}] }
@@ -31,10 +31,22 @@ friend_games(userId) -> [string, number][]  (GameID, Sekunden) ; send_chat(to:nu
 list_runners() -> RunnersInfo (nur Linux) ; install_runner(name, url) ; remove_runner(name) ; set_default_runner(name)
   (Runner-Downloads erscheinen in list_downloads mit id "runner:<name>")
 
+## Screenshots
+Shot { id, game_id, taken_at, source:"hotkey"|"folder", original, preview, width, height, server_id:number|null, private:bool }
+ScreenshotInfo { id, user_id, username, game_id, taken_at, width, height, mine:bool }
+ActivityItem { id, user_id, username, game_id, kind:"first_played"|"screenshot"|"milestone", ref_id:number|null, value:number|null, created_at }
+list_screenshots(game|null) -> Shot[] (lokal) ; take_screenshot(id) ; delete_screenshot(id, deleteOriginal) ; open_screenshot(id)
+shared_screenshots(game|null) -> ScreenshotInfo[] (eigene + Freunde) ; screenshot_image(id:number) -> lokaler Dateipfad (Cache) ; game_activity(id) -> ActivityItem[]
+set_share_screenshots(enabled)
+Bilder anzeigen: `convertFileSrc(path)` (Asset-Protokoll, Scope = <base>/screenshots). F12 ist nur registriert, solange ein Spiel läuft.
+Hochgeladen wird nur `preview` (max. 1920x1080, JPEG 75 %); das Original bleibt lokal.
+Spiel-Metadaten `screenshot_paths`: Ordner (einer pro Eintrag) mit Platzhaltern %APPDATA% %LOCALAPPDATA% %DOCUMENTS% %PICTURES% %USERPROFILE% %HOME% %GAMEDIR% ~ (Groß/Klein egal; unter Proton im Wine-Prefix).
+
 ## Events
 "downloads"  payload DownloadItem[]  (alle ~500ms solange aktiv, plus bei Änderung)
 "friends"    payload Friend[]        (Snapshot bei jeder Änderung)
 "friend-requests-changed"  payload null  (neu laden)
 "chat"       payload { from:number, username:string, text:string }
+"screenshots-changed" payload null (Galerie neu laden) ; "screenshot-taken" { id, game_id, source } ; "screenshot-error" string
 "games-changed" payload null (Installations-/Laufstatus geändert -> list_installed/running_games neu laden)
 "session-expired" payload null -> zurück zum Login

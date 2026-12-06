@@ -13,3 +13,13 @@ export function fmtPlaytime(sec: number): string {
   return h > 0 ? `${h} ${t("fmt.hours")} ${m} ${t("fmt.min")}` : `${Math.max(m, 1)} ${t("fmt.min")}`;
 }
 export const fmtDate = (unix: number) => new Date(unix * 1000).toLocaleDateString(locale());
+export function fmtAgo(unix: number): string {
+  const d = unix - Date.now() / 1000;
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto" });
+  const a = Math.abs(d);
+  if (a < 60) return rtf.format(0, "minute");
+  if (a < 3600) return rtf.format(Math.round(d / 60), "minute");
+  if (a < 86400) return rtf.format(Math.round(d / 3600), "hour");
+  if (a < 86400 * 30) return rtf.format(Math.round(d / 86400), "day");
+  return fmtDate(unix);
+}

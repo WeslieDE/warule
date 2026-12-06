@@ -8,6 +8,7 @@ import GamePage from "./pages/GamePage";
 import Library from "./pages/Library";
 import Friends from "./pages/Friends";
 import Downloads from "./pages/Downloads";
+import Gallery from "./pages/Gallery";
 import Runners from "./pages/Runners";
 import Settings from "./pages/Settings";
 import Toaster from "./components/Toaster";
@@ -27,6 +28,7 @@ export default function App() {
   else if (nav.page === "store") page = <Store />;
   else if (nav.page === "library") page = <Library />;
   else if (nav.page === "friends") page = <Friends />;
+  else if (nav.page === "gallery") page = <Gallery />;
   else if (nav.page === "downloads") page = <Downloads />;
   else if (nav.page === "runners" && app.os === "linux") page = <Runners />;
   else page = <Settings />;

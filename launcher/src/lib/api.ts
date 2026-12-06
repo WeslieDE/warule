@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus,
+  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus, Shot, ScreenshotInfo, ActivityItem,
 } from "./types";
 
 export const api = {
@@ -11,6 +11,14 @@ export const api = {
   login: () => invoke<AppState>("login"),
   logout: () => invoke<void>("logout"),
   setInstallDir: (path: string) => invoke<void>("set_install_dir", { path }),
+  setShareScreenshots: (enabled: boolean) => invoke<void>("set_share_screenshots", { enabled }),
+  listScreenshots: (game: string | null) => invoke<Shot[]>("list_screenshots", { game }),
+  takeScreenshot: (id: string) => invoke<void>("take_screenshot", { id }),
+  deleteScreenshot: (id: string, deleteOriginal = false) => invoke<void>("delete_screenshot", { id, deleteOriginal }),
+  openScreenshot: (id: string) => invoke<void>("open_screenshot", { id }),
+  sharedScreenshots: (game: string | null) => invoke<ScreenshotInfo[]>("shared_screenshots", { game }),
+  screenshotImage: (id: number) => invoke<string>("screenshot_image", { id }),
+  gameActivity: (id: string) => invoke<ActivityItem[]>("game_activity", { id }),
   setDiscordEnabled: (enabled: boolean) => invoke<void>("set_discord_enabled", { enabled }),
 
   listGames: () => invoke<GameMeta[]>("list_games"),
@@ -54,6 +62,9 @@ export interface EventMap {
   chat: ChatEvent;
   "game-error": GameErrorEvent;
   "games-changed": null;
+  "screenshots-changed": null;
+  "screenshot-taken": { id: string; game_id: string; source: string };
+  "screenshot-error": string;
   "session-expired": null;
 }
 

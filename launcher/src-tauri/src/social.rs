@@ -58,6 +58,7 @@ pub async fn ws_loop(st: Arc<AppState>) {
                 let cur = st.presence.lk().clone();
                 if cur.is_some() { let _ = tx.send(WsClient::Presence { game: cur }); }
                 st.flush_playtime().await;
+                st.upload_pending_shots().await;
                 let writer = tokio::spawn(async move {
                     while let Some(m) = rx.recv().await {
                         if sink.send(Message::Text(serde_json::to_string(&m).unwrap().into())).await.is_err() { break; }

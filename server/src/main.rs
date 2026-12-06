@@ -1,4 +1,4 @@
-mod auth; mod config; mod db; mod error; mod routes_auth; mod routes_games; mod routes_user; mod state; mod wg; mod ws;
+mod auth; mod config; mod db; mod error; mod routes_auth; mod routes_games; mod routes_screenshots; mod routes_user; mod state; mod wg; mod ws;
 use axum::{routing::{get, post}, Router};
 use std::sync::Arc;
 use tower_http::{services::{ServeDir, ServeFile}, trace::TraceLayer};
@@ -21,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(routes_auth::router())
         .merge(routes_games::router())
         .merge(routes_user::router())
+        .merge(routes_screenshots::router())
         .route("/api/wg/enroll", post(wg::enroll))
         .route("/ws", get(ws::handler))
         .fallback_service(ServeDir::new(&web_dir).fallback(ServeFile::new(index)))

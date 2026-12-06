@@ -78,7 +78,19 @@ async fn playtime(u: AuthUser, State(st): State<AppState>, Json(r): Json<Playtim
     if r.seconds <= 0 || r.seconds > 7 * 24 * 3600 { return Err(ApiError::bad("seconds")); }
     let e: Option<(String,)> = sqlx::query_as("SELECT id FROM games WHERE id=?").bind(&r.game_id).fetch_optional(&st.db).await?;
     if e.is_none() { return Err(ApiError::not_found()); }
+    let (prev,): (i64,) = sqlx::query_as("SELECT COALESCE(SUM(seconds),0) FROM playtime WHERE user_id=? AND game_id=?").bind(u.id).bind(&r.game_id).fetch_one(&st.db).await?;
     sqlx::query("INSERT INTO playtime(user_id,game_id,seconds,reported_at) VALUES(?,?,?,?)").bind(u.id).bind(&r.game_id).bind(r.seconds).bind(now()).execute(&st.db).await?;
+    // Aktivitäts-Feed: erstes Mal gespielt bzw. Stunden-Meilensteine
+    if prev == 0 {
+        sqlx::query("INSERT INTO activity(user_id,game_id,kind,created_at) VALUES(?,?,'first_played',?)").bind(u.id).bind(&r.game_id).bind(now()).execute(&st.db).await?;
+    } else {
+        let (a, b) = (prev / 3600, (prev + r.seconds) / 3600);
+        for m in [10i64, 50, 100, 250, 500, 1000] {
+            if a < m && b >= m {
+                sqlx::query("INSERT INTO activity(user_id,game_id,kind,value,created_at) VALUES(?,?,'milestone',?,?)").bind(u.id).bind(&r.game_id).bind(m).bind(now()).execute(&st.db).await?;
+            }
+        }
+    }
     Ok(ok())
 }
 async fn friend_ids(st: &AppState, uid: i64) -> Result<Vec<i64>, sqlx::Error> {

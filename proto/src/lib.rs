@@ -22,6 +22,9 @@ pub struct GameMeta {
     pub dependency: Option<String>,
     /// Pfad der Spielstände relativ zum Spielordner (oder mit %APPDATA% etc.)
     pub save_path: String,
+    /// Ordner, in denen das Spiel eigene Screenshots ablegt (Platzhalter wie %APPDATA%, %HOME%, %GAMEDIR%); mehrere möglich
+    #[serde(default)]
+    pub screenshot_paths: Vec<String>,
     pub windows: bool,
     pub linux: bool,
     pub exe_windows: String,
@@ -118,4 +121,35 @@ pub enum WsServer {
     Presence { user_id: i64, username: String, online: bool, game: Option<String> },
     Chat { from: i64, username: String, text: String },
     FriendsChanged,
+}
+
+/// Ein auf den Server hochgeladener Screenshot (max. 1080p, JPEG)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenshotInfo {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub game_id: String,
+    pub taken_at: i64,
+    pub width: i64,
+    pub height: i64,
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenshotUploaded { pub id: i64 }
+
+/// Eintrag im Aktivitäts-Feed eines Spiels. kind: "first_played" | "screenshot" | "milestone"
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActivityItem {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub game_id: String,
+    pub kind: String,
+    /// screenshot: Screenshot-ID
+    pub ref_id: Option<i64>,
+    /// milestone: Stunden
+    pub value: Option<i64>,
+    pub created_at: i64,
 }

@@ -51,6 +51,13 @@ export default function Settings() {
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${app.discord_enabled ? "left-[1.375rem]" : "left-0.5"}`} />
           </button>
         </section>
+        <section className="card flex items-center justify-between gap-4 p-5">
+          <div><p className="text-sm font-semibold text-white" id="ss">{t("settings.shareShots")}</p><p className="text-xs text-slate-500">{t("settings.shareShotsHint")}</p></div>
+          <button role="switch" aria-checked={app.share_screenshots} aria-labelledby="ss" onClick={() => act(() => api.setShareScreenshots(!app.share_screenshots))}
+            className={`relative h-6 w-11 shrink-0 rounded-full transition ${app.share_screenshots ? "bg-accent shadow-glow" : "bg-white/15"}`}>
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${app.share_screenshots ? "left-[1.375rem]" : "left-0.5"}`} />
+          </button>
+        </section>
         <section className="card p-5">
           <dl className="divide-y divide-white/5">
             <Row k={t("settings.version")} v={app.version} />

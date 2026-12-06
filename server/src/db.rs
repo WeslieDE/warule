@@ -21,6 +21,7 @@ pub async fn init(data_dir: &str) -> anyhow::Result<SqlitePool> {
     for col in ["ext_size_windows", "ext_size_linux"] {
         let _ = sqlx::query(&format!("ALTER TABLE games ADD COLUMN {col} INTEGER")).execute(&pool).await;
     }
+    let _ = sqlx::query("ALTER TABLE games ADD COLUMN screenshot_paths TEXT NOT NULL DEFAULT ''").execute(&pool).await;
     Ok(pool)
 }
 
@@ -119,6 +120,33 @@ CREATE TABLE IF NOT EXISTS saves (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, game_id)
 );
+
+CREATE TABLE IF NOT EXISTS screenshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  taken_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (user_id, hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_screenshots_game ON screenshots(game_id, taken_at);
+
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref_id INTEGER,
+  value INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_game ON activity(game_id, created_at);
 
 CREATE TABLE IF NOT EXISTS wg_peers (
   user_id INTEGER PRIMARY KEY,

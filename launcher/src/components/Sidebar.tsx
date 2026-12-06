@@ -1,4 +1,4 @@
-import { Store, Library, Users, Download, Cpu, Settings, type LucideIcon } from "lucide-react";
+import { Store, Library, Images, Users, Download, Cpu, Settings, type LucideIcon } from "lucide-react";
 import { useT } from "../lib/i18n";
 import { ACTIVE_STATES, useApp, type Page } from "../lib/store";
 
@@ -27,6 +27,7 @@ export default function Sidebar() {
       <div className="mb-3 grid h-10 w-10 place-items-center rounded-ctl bg-accent/20 text-lg font-black text-accent-hover" aria-hidden>W</div>
       <Item page="store" icon={Store} label={t("nav.store")} current={nav.page} onGo={go} />
       <Item page="library" icon={Library} label={t("nav.library")} current={nav.page} onGo={go} />
+      <Item page="gallery" icon={Images} label={t("nav.gallery")} current={nav.page} onGo={go} />
       <Item page="friends" icon={Users} label={t("nav.friends")} badge={social} current={nav.page} onGo={go} />
       <Item page="downloads" icon={Download} label={t("nav.downloads")} badge={active} current={nav.page} onGo={go} />
       {app?.os === "linux" && <Item page="runners" icon={Cpu} label={t("nav.runners")} current={nav.page} onGo={go} />}
