@@ -28,12 +28,24 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y passt libwebkit2gtk-4.1-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libgbm-dev libegl1-mesa-dev libclang-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf xdg-utils file libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libgbm-dev libegl1-mesa-dev libclang-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf xdg-utils file libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+      - name: pasta aus dem Quellcode (passt-Paket fehlt in Ubuntu 22.04)
+        if: runner.os == 'Linux'
+        run: |
+          git clone --depth 1 https://passt.top/passt /tmp/passt
+          make -C /tmp/passt -j"$(nproc)" pasta
+          sudo install -m755 /tmp/passt/pasta /usr/bin/pasta
+          /usr/bin/pasta --version | head -1
       - run: bun install --frozen-lockfile || bun install
         working-directory: launcher
       - run: cargo install tauri-cli --version "^2" --locked
-      - name: Bundle (NSIS-Installer bzw. AppImage)
-        run: cargo tauri build
+      - name: Bundle AppImage (nur Linux)
+        if: runner.os == 'Linux'
+        run: cargo tauri build --bundles appimage
+        working-directory: launcher
+      - name: Bundle NSIS-Installer (nur Windows)
+        if: runner.os == 'Windows'
+        run: cargo tauri build --bundles nsis
         working-directory: launcher
       - name: Linux tar.gz
         if: runner.os == 'Linux'
