@@ -1,0 +1,9 @@
+bind = "0.0.0.0:8080"
+data_dir = "/data"
+public_url = "https://warule.example.org"
+
+[wg]
+enabled = true
+interface = "wg0"
+network = "10.77.0"
+endpoint = "warule.example.org:51820"

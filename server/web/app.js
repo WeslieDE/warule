@@ -1,0 +1,127 @@
+// Warule Web: OAuth-Login (für den Launcher) + Admin-Bereich. Single-Page, alles per fetch.
+const $=(s,r=document)=>r.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const app=$('#app');
+const q=new URLSearchParams(location.search);
+let tok=sessionStorage.getItem('wtok');
+
+async function api(path,opt={}){
+  const h={...(opt.headers||{})};
+  if(tok)h.Authorization='Bearer '+tok;
+  if(opt.json){h['Content-Type']='application/json';opt.body=JSON.stringify(opt.json)}
+  const r=await fetch(path,{...opt,headers:h});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||r.statusText);
+  return d;
+}
+const logo='<div class="logo">WARU<b>LE</b></div>';
+
+function loginView(mode){
+  const oauth=q.get('client_id')&&q.get('redirect_uri');
+  const reg=mode==='register';
+  app.innerHTML=`<div class="center"><form class="card login" id="f">${logo}
+    <h2 style="margin-top:.8rem">${reg?'Registrieren':'Anmelden'}</h2>
+    <label>Benutzername</label><input name="u" autocomplete="username" required>
+    <label>Passwort</label><input name="p" type="password" autocomplete="${reg?'new-password':'current-password'}" required>
+    ${reg?'<label>Einladungscode (nicht beim ersten Benutzer)</label><input name="i" autocomplete="off">':''}
+    <div class="row" style="margin-top:1rem"><button class="grow">${reg?'Konto anlegen':'Anmelden'}</button>
+    <button type="button" class="ghost" id="sw">${reg?'Zum Login':'Registrieren'}</button></div>
+    <div class="msg" id="m"></div></form></div>`;
+  $('#sw').onclick=()=>loginView(reg?'login':'register');
+  $('#f').onsubmit=async e=>{
+    e.preventDefault();const m=$('#m');m.className='msg';m.textContent='';
+    const f=new FormData(e.target),u=f.get('u'),p=f.get('p');
+    try{
+      if(reg){await api('/api/register',{method:'POST',json:{username:u,password:p,invite:f.get('i')||null}});}
+      if(oauth){
+        const d=await api('/oauth/authorize',{method:'POST',json:{username:u,password:p,client_id:q.get('client_id'),redirect_uri:q.get('redirect_uri'),code_challenge:q.get('code_challenge')||''}});
+        m.className='msg ok';m.textContent='Angemeldet – du kannst zum Launcher zurückkehren.';
+        location.href=d.redirect;
+      }else{
+        const d=await api('/api/login',{method:'POST',json:{username:u,password:p}});
+        tok=d.access_token;sessionStorage.setItem('wtok',tok);
+        d.is_admin?adminView():info('Angemeldet. Nutze den Launcher, um Spiele zu installieren. Admin-Funktionen sind nur für Administratoren.');
+      }
+    }catch(x){m.className='msg err';m.textContent=x.message}
+  };
+}
+function info(t){app.innerHTML=`<div class="center"><div class="card login">${logo}<p>${esc(t)}</p><button id="lo" class="ghost">Abmelden</button></div></div>`;$('#lo').onclick=logout}
+function logout(){if(tok)fetch('/oauth/revoke',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:tok})});sessionStorage.removeItem('wtok');tok=null;loginView('login')}
+
+function adminView(tab='games'){
+  app.innerHTML=`<div class="wrap"><div class="row">${logo}<span class="grow"></span><button class="ghost sm" id="lo">Abmelden</button></div>
+  <div class="tabs">${['games:Spiele','users:Benutzer','invites:Einladungen'].map(t=>{const[k,l]=t.split(':');return`<button data-t="${k}" class="${k===tab?'on':''}">${l}</button>`}).join('')}</div>
+  <div id="c"></div></div>`;
+  $('#lo').onclick=logout;
+  app.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>adminView(b.dataset.t));
+  ({games:gamesTab,users:usersTab,invites:invitesTab})[tab]();
+}
+const fail=x=>{if(/unauthorized/.test(x.message)){logout()}else alert(x.message)};
+
+async function invitesTab(){
+  const c=$('#c');
+  const load=async()=>{
+    const l=await api('/api/admin/invites');
+    c.innerHTML=`<div class="card"><div class="row"><h3 class="grow">Einladungscodes</h3><button id="n">Neuer Code</button></div>
+    <table><tr><th>Code</th><th>Status</th><th></th></tr>${l.map(i=>`<tr><td><code>${esc(i.code)}</code></td><td>${i.used_by?'benutzt von '+esc(i.used_by):'offen'}</td><td>${i.used_by?'':`<button class="sm danger" data-d="${esc(i.code)}">Löschen</button>`}</td></tr>`).join('')}</table></div>`;
+    $('#n').onclick=async()=>{await api('/api/admin/invites',{method:'POST'}).catch(fail);load()};
+    c.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{await api('/api/admin/invites/'+b.dataset.d,{method:'DELETE'}).catch(fail);load()});
+  };load().catch(fail);
+}
+async function usersTab(){
+  const c=$('#c');
+  const load=async()=>{
+    const l=await api('/api/admin/users');
+    c.innerHTML=`<div class="card"><h3>Benutzer</h3><table><tr><th>Name</th><th>Rolle</th><th>Status</th><th></th></tr>${l.map(u=>`<tr><td>${esc(u.username)}</td><td>${u.is_admin?'Admin':'User'}</td><td>${u.disabled?'gesperrt':'aktiv'}</td>
+    <td class="row"><button class="sm ghost" data-a="${u.id}" data-v="${!u.is_admin}">${u.is_admin?'Admin entziehen':'Zum Admin'}</button>
+    <button class="sm ghost" data-s="${u.id}" data-v="${!u.disabled}">${u.disabled?'Entsperren':'Sperren'}</button>
+    <button class="sm ghost" data-p="${u.id}">Passwort</button><button class="sm danger" data-x="${u.id}">Löschen</button></td></tr>`).join('')}</table></div>`;
+    const patch=(id,j)=>api('/api/admin/users/'+id,{method:'POST',json:j}).then(load).catch(fail);
+    c.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>patch(b.dataset.a,{is_admin:b.dataset.v==='true'}));
+    c.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>patch(b.dataset.s,{disabled:b.dataset.v==='true'}));
+    c.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const p=prompt('Neues Passwort (min. 8 Zeichen)');if(p)patch(b.dataset.p,{password:p})});
+    c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('Benutzer löschen?'))api('/api/admin/users/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
+  };load().catch(fail);
+}
+async function gamesTab(){
+  const c=$('#c');
+  const load=async()=>{
+    const l=await api('/api/games');
+    c.innerHTML=`<div class="card"><div class="row"><h3 class="grow">Spiele & DLCs</h3></div>
+    <table><tr><th>ID</th><th>Name</th><th>Typ</th><th>Plattformen</th><th></th></tr>${l.map(g=>`<tr><td><code>${esc(g.id)}</code></td><td>${esc(g.name)}</td><td>${g.kind==='dlc'?'DLC ('+esc(g.dependency)+')':'Spiel'}</td><td>${g.windows?'Win ':''}${g.linux?'Linux':''}</td>
+    <td class="row"><button class="sm ghost" data-e="${esc(g.id)}">Bearbeiten</button><button class="sm danger" data-x="${esc(g.id)}">Löschen</button></td></tr>`).join('')}</table></div>
+    <div class="card" style="margin-top:1rem"><h3 id="ft">Spiel hochladen / aktualisieren</h3><form id="gf">
+    <div class="grid2"><div><label>GameID (a-z, 0-9, . _ -)</label><input name="id" required></div><div><label>Name</label><input name="name" required></div>
+    <div><label>Typ</label><select name="kind"><option value="game">Hauptspiel</option><option value="dlc">DLC</option></select></div><div><label>Abhängigkeit (GameID des Hauptspiels, nur DLC)</label><input name="dependency"></div>
+    <div><label>Version</label><input name="version" value="1.0"></div><div><label>Unterordner (DLC)</label><input name="install_subdir"></div>
+    <div><label>Savegame-Pfad (relativ zum Spielordner)</label><input name="save_path"></div><div></div>
+    <div><label>Start-Datei Windows</label><input name="exe_windows"></div><div><label>Start-Datei Linux</label><input name="exe_linux"></div></div>
+    <label>Beschreibung</label><textarea name="description" rows="4"></textarea>
+    <div class="grid2"><div><label>Hintergrundbild</label><input type="file" name="background" accept="image/*"></div><div><label>Trailer (mp4/webm)</label><input type="file" name="trailer" accept="video/mp4,video/webm"></div>
+    <div><label>Vorschaubilder (mehrere, ersetzt bestehende)</label><input type="file" name="screenshots" accept="image/*" multiple></div><div></div>
+    <div><label>ZIP Windows</label><input type="file" name="zip_windows" accept=".zip"></div><div><label>ZIP Linux</label><input type="file" name="zip_linux" accept=".zip"></div></div>
+    <div class="row" style="margin-top:1rem"><button>Speichern</button></div><div class="bar"><i id="pb"></i></div><div class="msg" id="gm"></div></form></div>`;
+    c.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{if(confirm('Spiel (und DLCs) löschen?'))api('/api/admin/games/'+b.dataset.x,{method:'DELETE'}).then(load).catch(fail)});
+    c.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{
+      const g=l.find(x=>x.id===b.dataset.e),f=$('#gf');
+      for(const k of['id','name','kind','dependency','version','install_subdir','save_path','exe_windows','exe_linux','description'])f.elements[k].value=g[k]??'';
+      f.scrollIntoView({behavior:'smooth'});
+    });
+    $('#gf').onsubmit=e=>{
+      e.preventDefault();const fd=new FormData(e.target);
+      for(const[k,v]of[...fd.entries()])if(v instanceof File&&v.size===0)fd.delete(k);
+      const x=new XMLHttpRequest();x.open('POST','/api/admin/games');x.setRequestHeader('Authorization','Bearer '+tok);
+      x.upload.onprogress=ev=>{if(ev.lengthComputable)$('#pb').style.width=(100*ev.loaded/ev.total)+'%'};
+      x.onload=()=>{const m=$('#gm');let d={};try{d=JSON.parse(x.responseText)}catch{}
+        if(x.status<300){m.className='msg ok';m.textContent='Gespeichert.';load()}else{m.className='msg err';m.textContent=d.error||x.statusText}};
+      x.onerror=()=>{$('#gm').className='msg err';$('#gm').textContent='Netzwerkfehler'};
+      x.send(fd);
+    };
+  };load().catch(fail);
+}
+
+(async()=>{
+  if(q.get('client_id')){return loginView('login')}
+  if(tok){try{const me=await api('/api/me');return me.is_admin?adminView():info('Angemeldet als '+me.username+'.')}catch{sessionStorage.removeItem('wtok');tok=null}}
+  loginView('login');
+})();
