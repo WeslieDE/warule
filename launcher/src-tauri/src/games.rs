@@ -1,0 +1,291 @@
+use crate::{config::*, downloads::{extract_zip, Job}, AppState};
+use serde::Serialize;
+use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc};
+use tauri::Emitter;
+use warule_proto::{GameKind, GameMeta, PlaytimeReport};
+
+#[derive(Serialize)]
+pub struct InstalledGame { pub id: String, pub version: String, pub installed_at: i64, pub path: String, pub dlcs: Vec<String>, pub playtime_seconds: i64 }
+
+pub const IS_LINUX: bool = cfg!(target_os = "linux");
+
+impl AppState {
+    pub async fn games(&self) -> Result<Vec<GameMeta>, String> {
+        match self.get::<Vec<GameMeta>>("/api/games").await {
+            Ok(g) => { *self.games_cache.lock().unwrap() = g.clone(); Ok(g) }
+            Err(e) => { let c = self.games_cache.lock().unwrap().clone(); if c.is_empty() { Err(e) } else { Ok(c) } }
+        }
+    }
+    pub fn list_installed(&self) -> Vec<InstalledGame> {
+        let c = self.cfg.lock().unwrap();
+        c.installed.iter().filter(|g| g.dependency.is_none()).map(|g| InstalledGame {
+            id: g.id.clone(), version: g.version.clone(), installed_at: g.installed_at, path: g.path.clone(),
+            dlcs: c.installed.iter().filter(|d| d.dependency.as_deref() == Some(&g.id)).map(|d| d.id.clone()).collect(),
+            playtime_seconds: c.playtime.get(&g.id).copied().unwrap_or(0),
+        }).collect()
+    }
+}
+
+fn pick_build(m: &GameMeta) -> Result<(String, String, bool), String> {
+    // (url, sha, native)
+    if IS_LINUX {
+        if let Some(u) = &m.download_linux { return Ok((u.clone(), m.sha256_linux.clone(), true)); }
+        if let Some(u) = &m.download_windows { return Ok((u.clone(), m.sha256_windows.clone(), false)); }
+    } else if let Some(u) = &m.download_windows { return Ok((u.clone(), m.sha256_windows.clone(), false)); }
+    Err("Für dieses System ist keine Version verfügbar".into())
+}
+
+pub async fn install(st: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let games = st.games().await?;
+    let meta = games.iter().find(|g| g.id == id).cloned().ok_or("Spiel nicht gefunden")?;
+    if !safe_component(&meta.id) { return Err("ungültige GameID".into()); }
+    let base = st.cfg.lock().unwrap().games_dir();
+    let target = match (&meta.kind, &meta.dependency) {
+        (GameKind::Dlc, Some(dep)) => {
+            if !safe_component(dep) { return Err("ungültige Abhängigkeit".into()); }
+            let installed = st.cfg.lock().unwrap().installed.iter().any(|g| &g.id == dep);
+            let queued = st.downloads.lock().unwrap().iter().any(|d| &d.id == dep && !matches!(d.state, crate::downloads::DlState::Error | crate::downloads::DlState::Cancelled));
+            if !installed && !queued { Box::pin(install(st, dep)).await?; }
+            let sub: PathBuf = meta.install_subdir.split('/').filter(|s| !s.is_empty() && *s != "." && *s != ".." ).collect();
+            base.join(dep).join(sub)
+        }
+        _ => base.join(&meta.id),
+    };
+    let (url, sha, native) = pick_build(&meta)?;
+    st.enqueue(meta.id.clone(), meta.name.clone(), Job::Game { meta, url, sha, target, native });
+    Ok(())
+}
+
+pub async fn finish_install(st: &Arc<AppState>, meta: &GameMeta, target: &Path, native: bool) -> Result<(), String> {
+    let script = target.join("install.cmd");
+    if script.exists() {
+        if cfg!(windows) { run_hidden_cmd(&script, target).await; }
+        else if !native {
+            if let Err(e) = run_proton(st, &meta.id, "cmd.exe", &["/c", "install.cmd"], target).await { tracing::warn!("install.cmd: {e}"); }
+        }
+    }
+    let mut c = st.cfg.lock().unwrap();
+    c.installed.retain(|g| g.id != meta.id);
+    c.installed.push(Installed {
+        id: meta.id.clone(), name: meta.name.clone(), version: meta.version.clone(), installed_at: now(),
+        path: target.to_string_lossy().into(), dependency: if meta.kind == GameKind::Dlc { meta.dependency.clone() } else { None },
+        native, exe: if native && IS_LINUX { meta.exe_linux.clone() } else { meta.exe_windows.clone() }, save_path: meta.save_path.clone(),
+    });
+    c.save();
+    Ok(())
+}
+
+async fn run_hidden_cmd(script: &Path, cwd: &Path) {
+    let mut c = tokio::process::Command::new("cmd");
+    c.args(["/c"]).arg(script).current_dir(cwd);
+    #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x08000000); }
+    let _ = c.status().await;
+}
+
+pub fn uninstall(st: &AppState, id: &str) -> Result<(), String> {
+    let mut c = st.cfg.lock().unwrap();
+    let Some(g) = c.installed.iter().find(|g| g.id == id).cloned() else { return Err("nicht installiert".into()) };
+    if st.running.lock().unwrap().contains_key(id) { return Err("Spiel läuft noch".into()); }
+    let mut remove = vec![g.clone()];
+    if g.dependency.is_none() { remove.extend(c.installed.iter().filter(|d| d.dependency.as_deref() == Some(id)).cloned()); }
+    let games_dir = c.games_dir();
+    for r in &remove {
+        let p = PathBuf::from(&r.path);
+        // nur innerhalb des Installationsordners löschen
+        if p.starts_with(&games_dir) && p != games_dir { let _ = std::fs::remove_dir_all(&p); }
+    }
+    let ids: Vec<String> = remove.iter().map(|r| r.id.clone()).collect();
+    c.installed.retain(|x| !ids.contains(&x.id));
+    c.save();
+    drop(c);
+    let _ = st.app.emit("games-changed", ());
+    Ok(())
+}
+
+// ---------- Savegames ----------
+fn save_dir(st: &AppState, g: &Installed) -> Option<PathBuf> {
+    if g.save_path.trim().is_empty() { return None; }
+    let sp = g.save_path.replace('\\', "/");
+    let game_dir = PathBuf::from(&g.path);
+    if sp.contains("%") || sp.starts_with('~') || sp.starts_with('/') || sp.chars().nth(1) == Some(':') {
+        let home = dirs::home_dir()?;
+        let appdata = if cfg!(windows) { dirs::config_dir()? } else { prefix_dir(&g.id).join("pfx/drive_c/users/steamuser/AppData/Roaming") };
+        let local = if cfg!(windows) { dirs::data_local_dir()? } else { prefix_dir(&g.id).join("pfx/drive_c/users/steamuser/AppData/Local") };
+        let docs = if cfg!(windows) { dirs::document_dir()? } else { prefix_dir(&g.id).join("pfx/drive_c/users/steamuser/Documents") };
+        let mut s = sp.clone();
+        for (k, v) in [("%APPDATA%", &appdata), ("%LOCALAPPDATA%", &local), ("%DOCUMENTS%", &docs), ("%USERPROFILE%", &home), ("~", &home)] {
+            if let Some(rest) = s.strip_prefix(k) { s = format!("{}{}", v.to_string_lossy(), rest); break; }
+        }
+        let p = PathBuf::from(s);
+        if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) { return None; }
+        let _ = st; return Some(p);
+    }
+    let rel: PathBuf = sp.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..").collect();
+    Some(game_dir.join(rel))
+}
+fn prefix_dir(id: &str) -> PathBuf { prefixes_dir().join(id) }
+
+fn dir_hash(dir: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut files: Vec<_> = walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
+    if files.is_empty() { return None; }
+    files.sort();
+    let mut h = Sha256::new();
+    for f in files {
+        h.update(f.strip_prefix(dir).unwrap().to_string_lossy().as_bytes());
+        h.update(std::fs::read(&f).ok()?);
+    }
+    Some(hex::encode(h.finalize()))
+}
+fn newest_mtime(dir: &Path) -> i64 {
+    walkdir::WalkDir::new(dir).into_iter().flatten().filter_map(|e| e.metadata().ok()).filter_map(|m| m.modified().ok())
+        .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).max().unwrap_or(0)
+}
+
+async fn sync_down(st: &Arc<AppState>, g: &Installed) {
+    let Some(dir) = save_dir(st, g) else { return };
+    let info: Option<warule_proto::SaveInfo> = st.get(&format!("/api/saves/{}", g.id)).await.ok().flatten();
+    let Some(info) = info else { return };
+    let known = st.cfg.lock().unwrap().save_hash.get(&g.id).cloned();
+    if known.as_deref() == Some(&info.hash) { return; }
+    if dir.exists() && newest_mtime(&dir) > info.updated_at { return; } // lokal neuer
+    let id = g.id.clone();
+    let Ok(r) = st.send(move |c, s| c.get(format!("{s}/api/saves/{id}/archive"))).await else { return };
+    let Ok(bytes) = r.bytes().await else { return };
+    let tmp = downloads_dir().join(format!("save-{}.zip", g.id));
+    let _ = std::fs::create_dir_all(downloads_dir());
+    if std::fs::write(&tmp, &bytes).is_err() { return; }
+    let (t, d) = (tmp.clone(), dir.clone());
+    let ok = tokio::task::spawn_blocking(move || extract_zip(&t, &d)).await.map(|r| r.is_ok()).unwrap_or(false);
+    let _ = std::fs::remove_file(&tmp);
+    if ok {
+        let mut c = st.cfg.lock().unwrap();
+        if let Some(h) = dir_hash(&dir) { c.save_hash.insert(format!("{}#dir", g.id), format!("dir:{h}")); }
+        c.save_hash.insert(g.id.clone(), info.hash);
+        c.save();
+    }
+}
+
+fn zip_dir(dir: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut z = zip::ZipWriter::new(&mut buf);
+    let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for e in walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+        let rel = e.path().strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
+        z.start_file(rel, opt).map_err(|e| e.to_string())?;
+        z.write_all(&std::fs::read(e.path()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    z.finish().map_err(|e| e.to_string())?;
+    Ok(buf.into_inner())
+}
+
+async fn sync_up(st: &Arc<AppState>, g: &Installed) {
+    let Some(dir) = save_dir(st, g) else { return };
+    if !dir.exists() { return; }
+    let d2 = dir.clone();
+    let Ok(Some(h)) = tokio::task::spawn_blocking(move || dir_hash(&d2)).await else { return };
+    let marker = format!("dir:{h}");
+    if st.cfg.lock().unwrap().save_hash.get(&format!("{}#dir", g.id)) == Some(&marker) { return; }
+    let d3 = dir.clone();
+    let Ok(Ok(data)) = tokio::task::spawn_blocking(move || zip_dir(&d3)).await else { return };
+    let id = g.id.clone();
+    let res = st.send(move |c, s| c.put(format!("{s}/api/saves/{id}/archive")).body(data.clone())).await;
+    if let Ok(r) = res {
+        if let Ok(info) = r.json::<warule_proto::SaveInfo>().await {
+            let mut c = st.cfg.lock().unwrap();
+            c.save_hash.insert(g.id.clone(), info.hash);
+            c.save_hash.insert(format!("{}#dir", g.id), marker);
+            c.save();
+        }
+    }
+}
+
+// ---------- Starten ----------
+fn runner_path(st: &AppState) -> Result<PathBuf, String> {
+    let name = st.cfg.lock().unwrap().default_runner.clone().or_else(|| crate::runners::installed().into_iter().next())
+        .ok_or("Kein Proton-Runner installiert – bitte im Runner-Manager einen installieren")?;
+    if !safe_component(&name) { return Err("ungültiger Runner".into()); }
+    Ok(runners_dir().join(name))
+}
+
+async fn proton_command(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: &Path) -> Result<tokio::process::Command, String> {
+    let runner = runner_path(st)?;
+    let prefix = prefix_dir(id);
+    tokio::fs::create_dir_all(&prefix).await.map_err(|e| e.to_string())?;
+    let mut c = if which("umu-run") {
+        let mut c = tokio::process::Command::new("umu-run");
+        c.env("PROTONPATH", &runner).env("WINEPREFIX", prefix.join("pfx")).env("GAMEID", "umu-0");
+        c
+    } else {
+        let mut c = tokio::process::Command::new(runner.join("proton"));
+        c.arg("run");
+        c
+    };
+    c.arg(exe).args(args).current_dir(cwd)
+        .env("STEAM_COMPAT_DATA_PATH", &prefix).env("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+        .env("STEAM_COMPAT_INSTALL_PATH", cwd).env("STEAM_COMPAT_APP_ID", "0").env("SteamAppId", "0")
+        .env("WINEDLLOVERRIDES", "lsteamclient=d");
+    Ok(c)
+}
+fn which(n: &str) -> bool { std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(n).is_file())).unwrap_or(false) }
+
+async fn run_proton(st: &AppState, id: &str, exe: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
+    let mut c = proton_command(st, id, exe, args, cwd).await?;
+    c.status().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let g = st.cfg.lock().unwrap().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or("Spiel ist nicht installiert")?;
+    if st.running.lock().unwrap().contains_key(id) { return Err("Spiel läuft bereits".into()); }
+    let dir = PathBuf::from(&g.path);
+    let exe_rel: PathBuf = g.exe.replace('\\', "/").split('/').filter(|s| !s.is_empty() && *s != ".." && *s != ".").collect();
+    let exe = dir.join(&exe_rel);
+    if !exe.is_file() { return Err(format!("Startdatei nicht gefunden: {}", exe_rel.display())); }
+    let mut cmd = if IS_LINUX && !g.native {
+        proton_command(st, id, &exe.to_string_lossy(), &[], &dir).await?
+    } else {
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)); }
+        let mut c = tokio::process::Command::new(&exe); c.current_dir(&dir); c
+    };
+    sync_down(st, &g).await;
+    cmd.stdin(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| format!("Start fehlgeschlagen: {e}"))?;
+    st.running.lock().unwrap().insert(id.to_string(), ());
+    st.pause_all_for_game();
+    st.set_presence(Some(id.to_string()), Some(g.name.clone()));
+    let _ = st.app.emit("games-changed", ());
+    let st2 = st.clone();
+    tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let _ = child.wait().await;
+        let secs = started.elapsed().as_secs() as i64;
+        st2.running.lock().unwrap().remove(&g.id);
+        sync_up(&st2, &g).await;
+        {
+            let mut c = st2.cfg.lock().unwrap();
+            *c.playtime.entry(g.id.clone()).or_insert(0) += secs;
+            if secs > 0 { c.pending_playtime.push((g.id.clone(), secs)); }
+            c.save();
+        }
+        st2.flush_playtime().await;
+        let empty = st2.running.lock().unwrap().is_empty();
+        if empty { st2.set_presence(None, None); st2.resume_auto_paused(); }
+        let _ = st2.app.emit("games-changed", ());
+    });
+    Ok(())
+}
+
+impl AppState {
+    pub async fn flush_playtime(&self) {
+        let pending = self.cfg.lock().unwrap().pending_playtime.clone();
+        let mut left = vec![];
+        for (g, s) in pending {
+            if self.call(reqwest::Method::POST, "/api/playtime", Some(&PlaytimeReport { game_id: g.clone(), seconds: s })).await.is_err() { left.push((g, s)); }
+        }
+        let mut c = self.cfg.lock().unwrap();
+        c.pending_playtime = left;
+        c.save();
+    }
+}

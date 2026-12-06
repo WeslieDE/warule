@@ -1,0 +1,115 @@
+import { useEffect, useRef, useState } from "react";
+import { UserPlus, Check, X, Trash2, Send, MessageSquare } from "lucide-react";
+import { api, errMsg } from "../lib/api";
+import { useApp } from "../lib/store";
+import { Empty, ErrorBox } from "../components/ui";
+
+export default function Friends() {
+  const { friends, requests, chats, unread, addOwnChat, setActiveChat, gameName, setBg } = useApp();
+  const [name, setName] = useState("");
+  const [sel, setSel] = useState<number | null>(null);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const friend = friends.find((f) => f.user_id === sel) ?? null;
+  const msgs = (sel !== null && chats[sel]) || [];
+
+  useEffect(() => setBg(null), [setBg]);
+  useEffect(() => { setActiveChat(sel); return () => setActiveChat(null); }, [sel, setActiveChat, msgs.length]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs.length, sel]);
+
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+    setErr(null); setInfo(null);
+    try { await fn(); if (ok) setInfo(ok); } catch (e) { setErr(errMsg(e)); }
+  };
+  const add = (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = name.trim();
+    if (n) act(async () => { await api.friendAdd(n); setName(""); }, "Anfrage gesendet.");
+  };
+  const send = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (!t || sel === null) return;
+    const to = sel;
+    act(async () => { await api.sendChat(to, t); addOwnChat(to, t); setText(""); });
+  };
+
+  return (
+    <div className="grid h-full grid-cols-[22rem_1fr] gap-6 p-8">
+      <div className="flex min-h-0 flex-col gap-4 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10">
+        <h1 className="text-2xl font-bold tracking-tight text-white">Freunde</h1>
+        <form onSubmit={add} className="flex gap-2">
+          <input className="input" placeholder="Benutzername hinzufügen" aria-label="Benutzername" value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="btn-primary px-3" aria-label="Freund hinzufügen" disabled={!name.trim()}><UserPlus size={18} /></button>
+        </form>
+        <ErrorBox msg={err} />
+        {info && <p role="status" className="text-sm text-accent-hover">{info}</p>}
+
+        {requests.length > 0 && (
+          <section aria-label="Anfragen">
+            <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Offene Anfragen</h2>
+            <ul className="space-y-2">
+              {requests.map((r) => (
+                <li key={r.user_id} className="card flex items-center justify-between p-3">
+                  <span className="truncate font-semibold">{r.username}</span>
+                  <span className="flex gap-1">
+                    <button className="btn-primary px-2.5 py-1.5" aria-label={`${r.username} annehmen`} onClick={() => act(() => api.friendAccept(r.user_id))}><Check size={16} /></button>
+                    <button className="btn-ghost px-2.5 py-1.5" aria-label={`${r.username} ablehnen`} onClick={() => act(() => api.friendRemove(r.user_id))}><X size={16} /></button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section aria-label="Freundesliste">
+          <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Freunde ({friends.length})</h2>
+          {friends.length === 0 ? <Empty text="Noch keine Freunde." /> : (
+            <ul className="space-y-1">
+              {[...friends].sort((a, b) => Number(b.online) - Number(a.online)).map((f) => (
+                <li key={f.user_id}>
+                  <button onClick={() => setSel(f.user_id)} aria-current={f.user_id === sel} className={`flex w-full items-center gap-3 rounded-ctl p-3 text-left transition ${f.user_id === sel ? "bg-accent/20 ring-1 ring-accent/50" : "hover:bg-white/5"}`}>
+                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${f.online ? "bg-emerald-400" : "bg-slate-600"}`} aria-label={f.online ? "online" : "offline"} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold text-white">{f.username}</span>
+                      <span className="block truncate text-xs text-slate-400">{f.game ? `Spielt ${gameName(f.game)}` : f.online ? "Online" : "Offline"}</span>
+                    </span>
+                    {!!unread[f.user_id] && <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold text-white" aria-label={`${unread[f.user_id]} ungelesen`}>{unread[f.user_id]}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <section className="card flex min-h-0 flex-col" aria-label="Chat">
+        {!friend ? (
+          <div className="grid flex-1 place-items-center text-sm text-slate-500"><span className="flex items-center gap-2"><MessageSquare size={16} />Wähle einen Freund für den Chat.</span></div>
+        ) : (
+          <>
+            <header className="flex items-center justify-between border-b border-white/5 p-4">
+              <div><p className="font-bold text-white">{friend.username}</p><p className="text-xs text-slate-400">{friend.game ? `Spielt ${gameName(friend.game)}` : friend.online ? "Online" : "Offline"}</p></div>
+              <button className="btn-danger px-3 py-1.5" onClick={() => act(async () => { await api.friendRemove(friend.user_id); setSel(null); })}><Trash2 size={14} />Entfernen</button>
+            </header>
+            <div className="flex-1 space-y-2 overflow-y-auto p-4 scrollbar-thin scrollbar-thumb-white/10" aria-live="polite">
+              {msgs.length === 0 && <p className="text-sm text-slate-500">Noch keine Nachrichten (Chat wird nicht gespeichert).</p>}
+              {msgs.map((m, i) => (
+                <div key={i} className={`flex ${m.mine ? "justify-end" : ""}`}>
+                  <span className={`max-w-[70%] break-words rounded-2xl px-3.5 py-2 text-sm ${m.mine ? "bg-accent text-white" : "bg-raised text-slate-200"}`}>{m.text}</span>
+                </div>
+              ))}
+              <div ref={endRef} />
+            </div>
+            <form onSubmit={send} className="flex gap-2 border-t border-white/5 p-3">
+              <input className="input" placeholder="Nachricht schreiben" aria-label="Nachricht" value={text} onChange={(e) => setText(e.target.value)} />
+              <button className="btn-primary px-3" aria-label="Senden" disabled={!text.trim()}><Send size={18} /></button>
+            </form>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

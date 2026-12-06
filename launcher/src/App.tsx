@@ -1,0 +1,44 @@
+import { AnimatePresence, motion } from "framer-motion";
+import { useApp } from "./lib/store";
+import Sidebar from "./components/Sidebar";
+import { Spinner } from "./components/ui";
+import Login from "./pages/Login";
+import Store from "./pages/Store";
+import GamePage from "./pages/GamePage";
+import Library from "./pages/Library";
+import Friends from "./pages/Friends";
+import Downloads from "./pages/Downloads";
+import Runners from "./pages/Runners";
+import Settings from "./pages/Settings";
+
+export default function App() {
+  const { app, ready, nav, bg } = useApp();
+  if (!ready) return <div className="grid h-full place-items-center"><Spinner className="text-accent" /></div>;
+  if (!app?.logged_in) return <Login />;
+
+  const key = nav.gameId ? `game:${nav.gameId}` : nav.page;
+  let page;
+  if (nav.gameId) page = <GamePage id={nav.gameId} />;
+  else if (nav.page === "store") page = <Store />;
+  else if (nav.page === "library") page = <Library />;
+  else if (nav.page === "friends") page = <Friends />;
+  else if (nav.page === "downloads") page = <Downloads />;
+  else if (nav.page === "runners" && app.os === "linux") page = <Runners />;
+  else page = <Settings />;
+
+  return (
+    <div className="relative flex h-full">
+      {bg && <img src={bg} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-cover" />}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-base via-base/85 to-base/55" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-base via-transparent to-base/40" />
+      <Sidebar />
+      <main className="relative z-0 min-w-0 flex-1">
+        <AnimatePresence mode="wait">
+          <motion.div key={key} className="h-full" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+            {page}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+    </div>
+  );
+}

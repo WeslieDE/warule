@@ -1,0 +1,18 @@
+import { Check } from "lucide-react";
+import type { GameMeta } from "../lib/types";
+
+export default function GameCard({ game, installed, onOpen }: { game: GameMeta; installed?: boolean; onOpen: () => void }) {
+  return (
+    <button onClick={onOpen} aria-label={game.name}
+      className="group relative aspect-[16/10] overflow-hidden rounded-card border border-white/5 bg-surface text-left shadow-card transition hover:border-accent/60 hover:shadow-glow">
+      {game.background_url && (
+        <img src={game.background_url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+      )}
+      <div className="absolute inset-0 bg-gradient-to-t from-base via-base/30 to-transparent" />
+      {installed && (
+        <span className="absolute right-3 top-3 flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-[11px] font-semibold text-white"><Check size={12} />Installiert</span>
+      )}
+      <span className="absolute bottom-3 left-4 right-4 truncate text-base font-bold text-white">{game.name}</span>
+    </button>
+  );
+}

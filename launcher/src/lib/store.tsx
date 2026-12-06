@@ -1,0 +1,108 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, on } from "./api";
+import type { AppState, ChatMsg, DownloadItem, Friend, FriendRequest, GameMeta, InstalledGame } from "./types";
+
+export type Page = "store" | "library" | "friends" | "downloads" | "runners" | "settings";
+export const ACTIVE_STATES = ["queued", "downloading", "paused", "extracting", "installing"];
+
+interface Ctx {
+  app: AppState | null;
+  ready: boolean;
+  setApp: (a: AppState) => void;
+  reloadApp: () => Promise<void>;
+  games: GameMeta[];
+  installed: InstalledGame[];
+  running: string[];
+  wishlist: string[];
+  setWishlist: (w: string[]) => void;
+  downloads: DownloadItem[];
+  friends: Friend[];
+  requests: FriendRequest[];
+  chats: Record<number, ChatMsg[]>;
+  unread: Record<number, number>;
+  addOwnChat: (to: number, text: string) => void;
+  setActiveChat: (id: number | null) => void;
+  nav: { page: Page; gameId: string | null };
+  go: (page: Page, gameId?: string | null) => void;
+  bg: string | null;
+  setBg: (u: string | null) => void;
+  gameName: (id: string) => string;
+  reloadGames: () => Promise<void>;
+}
+
+const C = createContext<Ctx>(null as unknown as Ctx);
+export const useApp = () => useContext(C);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [app, setApp] = useState<AppState | null>(null);
+  const [ready, setReady] = useState(false);
+  const [games, setGames] = useState<GameMeta[]>([]);
+  const [installed, setInstalled] = useState<InstalledGame[]>([]);
+  const [running, setRunning] = useState<string[]>([]);
+  const [wishlist, setWishlist] = useState<string[]>([]);
+  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [requests, setRequests] = useState<FriendRequest[]>([]);
+  const [chats, setChats] = useState<Record<number, ChatMsg[]>>({});
+  const [unread, setUnread] = useState<Record<number, number>>({});
+  const [nav, setNav] = useState<{ page: Page; gameId: string | null }>({ page: "store", gameId: null });
+  const [bg, setBg] = useState<string | null>(null);
+  const activeChat = useRef<number | null>(null);
+
+  const reloadApp = useCallback(async () => {
+    try { setApp(await api.getState()); } catch { /* keine Tauri-Runtime */ }
+    setReady(true);
+  }, []);
+  useEffect(() => { reloadApp(); }, [reloadApp]);
+
+  const loggedIn = !!app?.logged_in;
+  const reloadGames = useCallback(async () => {
+    const [i, r] = await Promise.allSettled([api.listInstalled(), api.runningGames()]);
+    if (i.status === "fulfilled") setInstalled(i.value);
+    if (r.status === "fulfilled") setRunning(r.value);
+  }, []);
+  const reloadRequests = useCallback(() => api.friendRequests().then(setRequests).catch(() => {}), []);
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    api.listGames().then(setGames).catch(() => {});
+    api.wishlist().then(setWishlist).catch(() => {});
+    api.listDownloads().then(setDownloads).catch(() => {});
+    api.friends().then(setFriends).catch(() => {});
+    reloadRequests();
+    reloadGames();
+  }, [loggedIn, reloadGames, reloadRequests]);
+
+  useEffect(() => {
+    const offs = [
+      on("downloads", setDownloads),
+      on("friends", setFriends),
+      on("friend-requests-changed", reloadRequests),
+      on("games-changed", reloadGames),
+      on("session-expired", () => { setApp((a) => (a ? { ...a, logged_in: false } : a)); }),
+      on("chat", (m) => {
+        setChats((c) => ({ ...c, [m.from]: [...(c[m.from] ?? []), { mine: false, text: m.text, ts: Date.now() }] }));
+        if (activeChat.current !== m.from) setUnread((u) => ({ ...u, [m.from]: (u[m.from] ?? 0) + 1 }));
+      }),
+    ];
+    return () => offs.forEach((f) => f());
+  }, [reloadGames, reloadRequests]);
+
+  const addOwnChat = useCallback((to: number, text: string) => {
+    setChats((c) => ({ ...c, [to]: [...(c[to] ?? []), { mine: true, text, ts: Date.now() }] }));
+  }, []);
+  const setActiveChat = useCallback((id: number | null) => {
+    activeChat.current = id;
+    if (id !== null) setUnread((u) => (u[id] ? { ...u, [id]: 0 } : u));
+  }, []);
+  const go = useCallback((page: Page, gameId: string | null = null) => setNav({ page, gameId }), []);
+  const gameName = useCallback((id: string) => games.find((g) => g.id === id)?.name ?? id, [games]);
+
+  const value = useMemo<Ctx>(() => ({
+    app, ready, setApp, reloadApp, games, installed, running, wishlist, setWishlist, downloads, friends, requests,
+    chats, unread, addOwnChat, setActiveChat, nav, go, bg, setBg, gameName, reloadGames,
+  }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread,
+    addOwnChat, setActiveChat, nav, go, bg, gameName, reloadGames]);
+
+  return <C.Provider value={value}>{children}</C.Provider>;
+}

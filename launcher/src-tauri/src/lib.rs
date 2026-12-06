@@ -1,0 +1,168 @@
+mod api; mod config; mod downloads; mod games; mod runners; mod social; mod wg;
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use config::*;
+use rand::RngCore;
+use reqwest::Method;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::{Arc, Mutex}};
+use tauri::{AppHandle, Manager, State};
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener, sync::mpsc::UnboundedSender};
+use warule_proto::*;
+
+pub struct AppState {
+    pub app: AppHandle,
+    pub cfg: Mutex<Config>,
+    pub http: reqwest::Client,
+    pub refresh_lock: tokio::sync::Mutex<()>,
+    pub downloads: Mutex<Vec<downloads::Dl>>,
+    pub dl_notify: tokio::sync::Notify,
+    pub running: Mutex<HashMap<String, ()>>,
+    pub ws_tx: Mutex<Option<UnboundedSender<WsClient>>>,
+    pub presence: Mutex<Option<String>>,
+    pub friends: Mutex<Vec<Friend>>,
+    pub games_cache: Mutex<Vec<GameMeta>>,
+    pub discord: Mutex<Option<discord_rich_presence::DiscordIpcClient>>,
+}
+type S<'a> = State<'a, Arc<AppState>>;
+type R<T> = Result<T, String>;
+
+#[derive(Serialize)]
+struct AppInfo { server_url: Option<String>, logged_in: bool, username: Option<String>, is_admin: bool, os: &'static str, portable: bool, install_dir: String, discord_enabled: bool, version: &'static str }
+
+fn info(st: &AppState) -> AppInfo {
+    let c = st.cfg.lock().unwrap();
+    AppInfo { server_url: c.server_url.clone(), logged_in: c.access_token.is_some(), username: c.username.clone(), is_admin: c.is_admin,
+        os: if cfg!(windows) { "windows" } else { "linux" }, portable: portable(), install_dir: c.games_dir().to_string_lossy().into(),
+        discord_enabled: c.discord_enabled, version: env!("CARGO_PKG_VERSION") }
+}
+
+#[tauri::command] fn get_state(st: S) -> AppInfo { info(&st) }
+#[tauri::command] fn set_server_url(st: S, url: String) -> R<()> {
+    let u = url.trim().trim_end_matches('/').to_string();
+    if !(u.starts_with("http://") || u.starts_with("https://")) { return Err("URL muss mit http:// oder https:// beginnen".into()); }
+    let mut c = st.cfg.lock().unwrap();
+    if c.server_url.as_deref() != Some(&u) { c.access_token = None; c.refresh_token = None; c.username = None; c.wg = None; }
+    c.server_url = Some(u); c.save(); Ok(())
+}
+
+#[tauri::command]
+async fn login(st: S<'_>) -> R<AppInfo> {
+    let st = st.inner().clone();
+    let srv = st.server()?;
+    let mut b = [0u8; 48]; rand::rngs::OsRng.fill_bytes(&mut b);
+    let verifier = URL_SAFE_NO_PAD.encode(b);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr().unwrap().port());
+    let url = format!("{srv}/?client_id={CLIENT_ID}&redirect_uri={}&code_challenge={challenge}", urlencoding::encode(&redirect));
+    open::that(&url).map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"))?;
+    let code = tokio::time::timeout(std::time::Duration::from_secs(300), async {
+        loop {
+            let (mut s, _) = listener.accept().await.map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 4096];
+            let n = s.read(&mut buf).await.map_err(|e| e.to_string())?;
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let line = req.lines().next().unwrap_or("");
+            let code = line.split_whitespace().nth(1).and_then(|p| p.split_once('?')).and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("code=")).map(String::from));
+            let body = "<html><body style='background:#07090f;color:#e6ebf7;font-family:sans-serif;text-align:center;padding-top:20vh'><h2>Angemeldet</h2><p>Du kannst dieses Fenster schließen und zum Warule Game Launcher zurückkehren.</p></body></html>";
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).as_bytes()).await;
+            if let Some(c) = code { return Ok::<String, String>(c); }
+        }
+    }).await.map_err(|_| "Anmeldung abgelaufen".to_string())??;
+    let r = st.http.post(format!("{srv}/oauth/token")).json(&serde_json::json!({"grant_type":"authorization_code","code":code,"code_verifier":verifier,"redirect_uri":redirect})).send().await.map_err(|e| e.to_string())?;
+    if !r.status().is_success() { return Err("Anmeldung fehlgeschlagen".into()); }
+    let t: TokenResponse = r.json().await.map_err(|e| e.to_string())?;
+    st.store_tokens(&t);
+    tokio::spawn(wg::ensure(st.clone()));
+    Ok(info(&st))
+}
+#[tauri::command]
+async fn logout(st: S<'_>) -> R<()> {
+    let st = st.inner().clone();
+    let (srv, tok) = { let c = st.cfg.lock().unwrap(); (c.server_url.clone(), c.access_token.clone()) };
+    if let (Some(s), Some(t)) = (srv, tok) { let _ = st.http.post(format!("{s}/oauth/revoke")).json(&serde_json::json!({"token": t})).send().await; }
+    st.clear_session();
+    wg::down().await;
+    Ok(())
+}
+#[tauri::command] fn set_install_dir(st: S, path: String) -> R<()> {
+    if !st.cfg.lock().unwrap().installed.is_empty() { return Err("Es sind bereits Spiele installiert – bitte zuerst deinstallieren".into()); }
+    let mut c = st.cfg.lock().unwrap(); c.install_dir = Some(path); c.save(); Ok(())
+}
+#[tauri::command] fn set_discord_enabled(st: S, enabled: bool) { let mut c = st.cfg.lock().unwrap(); c.discord_enabled = enabled; c.save(); }
+
+#[tauri::command] async fn list_games(st: S<'_>) -> R<Vec<GameMeta>> { st.games().await }
+#[tauri::command] async fn game_stats(st: S<'_>, id: String) -> R<GameStats> { st.get(&format!("/api/games/{}/stats", enc(&id))).await }
+#[tauri::command] async fn wishlist(st: S<'_>) -> R<Vec<String>> { st.get("/api/wishlist").await }
+#[tauri::command] async fn wishlist_add(st: S<'_>, id: String) -> R<()> { st.simple(Method::PUT, &format!("/api/wishlist/{}", enc(&id))).await }
+#[tauri::command] async fn wishlist_remove(st: S<'_>, id: String) -> R<()> { st.simple(Method::DELETE, &format!("/api/wishlist/{}", enc(&id))).await }
+#[tauri::command] async fn wishlist_friends(st: S<'_>, id: String) -> R<Vec<String>> { st.get(&format!("/api/wishlist/{}/friends", enc(&id))).await }
+fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
+
+#[tauri::command] fn list_installed(st: S) -> Vec<games::InstalledGame> { st.list_installed() }
+#[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
+#[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
+#[tauri::command] async fn launch_game(st: S<'_>, id: String) -> R<()> { games::launch(st.inner(), &id).await }
+#[tauri::command] fn running_games(st: S) -> Vec<String> { st.running.lock().unwrap().keys().cloned().collect() }
+
+#[tauri::command] fn list_downloads(st: S) -> Vec<downloads::DownloadItem> { st.dl_items() }
+#[tauri::command] fn pause_download(st: S, id: String) { st.dl_pause(&id) }
+#[tauri::command] fn resume_download(st: S, id: String) { st.dl_resume(&id) }
+#[tauri::command] fn cancel_download(st: S, id: String) { st.dl_cancel(&id) }
+
+#[tauri::command] async fn friends(st: S<'_>) -> R<Vec<Friend>> {
+    let cached = st.friends.lock().unwrap().clone();
+    if !cached.is_empty() { return Ok(cached); }
+    let f: Vec<Friend> = st.get("/api/friends").await?;
+    *st.friends.lock().unwrap() = f.clone(); Ok(f)
+}
+#[tauri::command] async fn friend_requests(st: S<'_>) -> R<Vec<FriendRequest>> { st.get("/api/friends/requests").await }
+#[tauri::command] async fn friend_add(st: S<'_>, username: String) -> R<()> { st.simple(Method::POST, &format!("/api/friends/add/{}", enc(&username))).await }
+#[tauri::command] async fn friend_accept(st: S<'_>, user_id: i64) -> R<()> { st.simple(Method::POST, &format!("/api/friends/accept/{user_id}")).await }
+#[tauri::command] async fn friend_remove(st: S<'_>, user_id: i64) -> R<()> { st.simple(Method::DELETE, &format!("/api/friends/{user_id}")).await }
+#[tauri::command] async fn friend_games(st: S<'_>, user_id: i64) -> R<Vec<(String, i64)>> { st.get(&format!("/api/friends/{user_id}/games")).await }
+#[tauri::command] fn send_chat(st: S, to: i64, text: String) -> R<()> {
+    st.ws_tx.lock().unwrap().as_ref().ok_or("Nicht verbunden")?.send(WsClient::Chat { to, text }).map_err(|e| e.to_string())
+}
+
+#[tauri::command] async fn list_runners(st: S<'_>) -> R<runners::RunnersInfo> { Ok(runners::list(st.inner()).await) }
+#[tauri::command] async fn install_runner(st: S<'_>, name: String, url: String) -> R<()> { runners::install(st.inner(), &name, &url).await }
+#[tauri::command] fn remove_runner(st: S, name: String) -> R<()> { runners::remove(&st, &name) }
+#[tauri::command] fn set_default_runner(st: S, name: String) -> R<()> {
+    if !safe_component(&name) { return Err("ungültig".into()); }
+    let mut c = st.cfg.lock().unwrap(); c.default_runner = Some(name); c.save(); Ok(())
+}
+
+pub fn run() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    tauri::Builder::default()
+        .setup(|app| {
+            let st = Arc::new(AppState {
+                app: app.handle().clone(), cfg: Mutex::new(Config::load()),
+                http: reqwest::Client::builder().user_agent("warule-launcher").connect_timeout(std::time::Duration::from_secs(15)).build().unwrap(),
+                refresh_lock: Default::default(), downloads: Default::default(), dl_notify: Default::default(), running: Default::default(),
+                ws_tx: Default::default(), presence: Default::default(), friends: Default::default(), games_cache: Default::default(), discord: Default::default(),
+            });
+            app.manage(st.clone());
+            tauri::async_runtime::spawn(downloads::worker(st.clone()));
+            tauri::async_runtime::spawn(social::ws_loop(st.clone()));
+            tauri::async_runtime::spawn(wg::ensure(st.clone()));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
+            wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
+            list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
+            friend_games, send_chat, list_runners, install_runner, remove_runner, set_default_runner
+        ])
+        .build(tauri::generate_context!())
+        .expect("Tauri-Start fehlgeschlagen")
+        .run(|app, ev| {
+            if let tauri::RunEvent::Exit = ev {
+                // Tunnel wird bewusst nur beim Abmelden getrennt.
+                let _ = app;
+            }
+        });
+}
