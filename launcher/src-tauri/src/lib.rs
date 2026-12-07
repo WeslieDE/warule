@@ -171,11 +171,11 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
 #[tauri::command] fn invite_send(st: S<'_>, user_id: i64) -> R<()> { invite::send(st.inner(), user_id) }
-#[tauri::command] async fn invite_accept(st: S<'_>, id: u64) -> R<&'static str> { invite::accept(st.inner(), id).await }
+#[tauri::command] async fn invite_accept(st: S<'_>, id: u64, replace: Option<bool>) -> R<&'static str> { invite::accept(st.inner(), id, replace.unwrap_or(false)).await }
 #[tauri::command] fn invite_dismiss(id: u64) { invite::dismiss(id) }
 #[tauri::command] fn invite_list() -> Vec<invite::Incoming> { invite::list() }
 #[tauri::command] fn invite_ready() -> bool { invite::ready() }
-#[tauri::command] async fn launch_game(st: S<'_>, id: String) -> R<()> { games::launch(st.inner(), &id).await }
+#[tauri::command] async fn launch_game(st: S<'_>, id: String, replace: Option<bool>) -> R<()> { games::launch(st.inner(), &id, replace.unwrap_or(false)).await }
 /// Linux: ist ein Proton-Runner installiert? (Windows: immer true)
 #[tauri::command] fn set_lang(lang: String) { config::set_lang(&lang); }
 #[tauri::command] fn proton_ready(st: S) -> bool { !cfg!(target_os = "linux") || games::runner_name(&st).is_some() }

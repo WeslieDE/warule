@@ -116,6 +116,105 @@ pub fn ip_packet(src: Ipv4Addr, dst: Ipv4Addr, payload: &[u8]) -> Vec<u8> {
     h
 }
 
+/// Einladung, die ein Spiel selbst (ohne Launcher) per gbe an uns geschickt hat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GbeInvite { pub src: u64, pub lobby: Option<u64>, pub connect: Option<String> }
+
+/// Ist der Frame eine Einladung (`Friend_Messages` mit Lobby-ID/connect)? Dann wird `dest_id` um ein Bit verändert (Länge bleibt gleich):
+/// gbe reicht Nachrichten nur an Empfänger mit passender `dest_id` weiter, das Spiel bekommt die Einladung also nicht – der Launcher
+/// fragt erst und spielt sie nach „Annehmen“ selbst ein.
+fn neutralize(frame: &mut [u8]) -> Option<GbeInvite> {
+    let (mut p, mut src, mut dest_off, mut fm) = (0usize, 0u64, None, None);
+    while p < frame.len() {
+        let tag = get_varint(frame, &mut p)?;
+        match tag & 7 {
+            0 => { let start = p; let v = get_varint(frame, &mut p)?; match tag >> 3 { 1 => src = v, 2 => dest_off = Some(start), _ => {} } }
+            1 => p = p.checked_add(8).filter(|e| *e <= frame.len())?,
+            2 => { let n = get_varint(frame, &mut p)? as usize; let e = p.checked_add(n).filter(|e| *e <= frame.len())?; if tag >> 3 == 11 { fm = Some((p, e)); } p = e; }
+            5 => p = p.checked_add(4).filter(|e| *e <= frame.len())?,
+            _ => return None,
+        }
+    }
+    let ((a, b), d) = (fm?, dest_off?);
+    let (mut lobby, mut connect) = (None, None);
+    for (f, v) in fields(&frame[a..b])? {
+        match (f, v) {
+            (2, Val::Num(n)) => lobby = Some(n).filter(|n| *n != 0),
+            (3, Val::Bytes(c)) => connect = Some(String::from_utf8_lossy(c).trim_end_matches('\0').to_string()).filter(|c| !c.is_empty()),
+            _ => {}
+        }
+    }
+    if lobby.is_none() && connect.is_none() { return None; }
+    frame[d] ^= 1;
+    Some(GbeInvite { src, lobby, connect })
+}
+
+/// Läuft über einen gbe-TCP-Strom Richtung Spiel (Längenpräfix + Frame) und entschärft Einladungen, die komplett in einem Stück liegen.
+#[derive(Default)]
+pub struct Walker { rem: usize, hdr: Vec<u8>, dead: bool }
+impl Walker {
+    pub fn run(&mut self, seg: &mut [u8], out: &mut Vec<GbeInvite>) {
+        let mut p = 0;
+        while p < seg.len() && !self.dead {
+            if self.rem > 0 { let n = self.rem.min(seg.len() - p); self.rem -= n; p += n; continue; }
+            if !self.hdr.is_empty() || seg.len() - p < 4 {
+                let take = (4 - self.hdr.len()).min(seg.len() - p);
+                self.hdr.extend_from_slice(&seg[p..p + take]); p += take;
+                if self.hdr.len() == 4 { self.rem = u32::from_le_bytes([self.hdr[0], self.hdr[1], self.hdr[2], self.hdr[3]]) as usize; self.hdr.clear(); if self.rem > 1 << 20 { self.dead = true; } }
+                continue;
+            }
+            let len = u32::from_le_bytes([seg[p], seg[p + 1], seg[p + 2], seg[p + 3]]) as usize;
+            if len > 1 << 20 { self.dead = true; break; }
+            let end = p + 4 + len;
+            if end <= seg.len() { if let Some(i) = neutralize(&mut seg[p + 4..end]) { out.push(i); } p = end; }
+            else { self.rem = end - seg.len(); p = seg.len(); }
+        }
+    }
+}
+
+fn tcp_checksum(pkt: &[u8], ihl: usize, total: usize) -> u16 {
+    let seg = &pkt[ihl..total];
+    let mut sum: u32 = 6 + seg.len() as u32;
+    for c in pkt[12..20].chunks(2) { sum += u32::from(u16::from_be_bytes([c[0], c[1]])); }
+    for (i, c) in seg.chunks(2).enumerate() {
+        if i == 8 { continue; } // Prüfsummenfeld
+        sum += u32::from(u16::from_be_bytes([c[0], *c.get(1).unwrap_or(&0)]));
+    }
+    while sum > 0xffff { sum = (sum & 0xffff) + (sum >> 16); }
+    !(sum as u16)
+}
+
+/// Wie `Walker`, aber auf IP-Paketen (Richtung Spiel, TUN) mit TCP-Sequenzverfolgung; schreibt die Prüfsumme neu.
+#[derive(Default)]
+pub struct Gate { flows: std::collections::HashMap<(u32, u16, u32, u16), (u32, Walker)> }
+impl Gate {
+    pub fn packet(&mut self, pkt: &mut [u8]) -> Vec<GbeInvite> {
+        let mut out = vec![];
+        if pkt.len() < 40 || pkt[0] >> 4 != 4 || pkt[9] != 6 { return out; }
+        let ihl = usize::from(pkt[0] & 15) * 4;
+        let total = usize::from(u16::from_be_bytes([pkt[2], pkt[3]])).min(pkt.len());
+        if total < ihl + 20 { return out; }
+        let (sport, dport) = (u16::from_be_bytes([pkt[ihl], pkt[ihl + 1]]), u16::from_be_bytes([pkt[ihl + 2], pkt[ihl + 3]]));
+        if sport != PORT && dport != PORT { return out; }
+        let seq = u32::from_be_bytes([pkt[ihl + 4], pkt[ihl + 5], pkt[ihl + 6], pkt[ihl + 7]]);
+        let (doff, flags) = (usize::from(pkt[ihl + 12] >> 4) * 4, pkt[ihl + 13]);
+        let key = (u32::from_be_bytes([pkt[12], pkt[13], pkt[14], pkt[15]]), sport, u32::from_be_bytes([pkt[16], pkt[17], pkt[18], pkt[19]]), dport);
+        if self.flows.len() > 256 { self.flows.clear(); }
+        if flags & 0x02 != 0 { self.flows.insert(key, (seq.wrapping_add(1), Walker::default())); return out; }
+        if flags & 0x05 != 0 { self.flows.remove(&key); return out; }
+        if ihl + doff >= total { return out; }
+        let Some((next, w)) = self.flows.get_mut(&key) else { return out };
+        let behind = next.wrapping_sub(seq) as i32;
+        let len = (total - ihl - doff) as u32;
+        if behind > 0 { return out; } // Wiederholung: unverändert durchlassen
+        if behind < 0 { w.dead = true; return out; } // Lücke: nicht mehr zuverlässig
+        *next = seq.wrapping_add(len);
+        w.run(&mut pkt[ihl + doff..total], &mut out);
+        if !out.is_empty() { let ck = tcp_checksum(pkt, ihl, total); pkt[ihl + 16..ihl + 18].copy_from_slice(&ck.to_be_bytes()); }
+        out
+    }
+}
+
 /// Setzt gbe-TCP-Strom (`u32` Länge little-endian + Protobuf, `send_buffer_tcp` in gbe `network.cpp`) wieder zu Nachrichten zusammen.
 /// gbe verschickt seine Friend-Daten nur „reliable“, also ausschließlich per TCP.
 #[derive(Default)]
@@ -197,6 +296,16 @@ enum Sink {
 }
 
 pub fn init(app: tauri::AppHandle) { let _ = APP.set(app); }
+
+/// Das Spiel eines Freundes hat uns direkt per gbe eingeladen (der Strom zum Spiel wurde entschärft): als Einladung zur Abfrage vormerken.
+pub fn on_gbe_invite(i: GbeInvite) {
+    use tauri::Manager;
+    let Some(st) = APP.get().and_then(|a| a.try_state::<std::sync::Arc<AppState>>()) else { return };
+    let Some(game) = st.presence.lk().clone() else { return };
+    let peer = st.peers.lk().iter().find(|p| crate::steamemu::steam_id(&p.ip) == i.src).cloned();
+    let Some(p) = peer else { return };
+    on_invite(p.user_id, p.username, game, i.lobby, i.connect);
+}
 fn emit<S: Serialize + Clone>(ev: &str, v: S) { if let Some(a) = APP.get() { let _ = a.emit(ev, v); } }
 
 /// Neuer Zustand des eigenen Spiels (aus dem Verkehr); meldet dem UI, ob Einladen möglich ist.
@@ -230,6 +339,7 @@ pub fn start_ns() -> Option<String> {
         let mut lines = tokio::io::BufReader::new(r).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
+                if let Some(i) = v.get("invite") { on_gbe_invite(GbeInvite { src: i["src"].as_u64().unwrap_or(0), lobby: i["lobby"].as_u64(), connect: i["connect"].as_str().map(String::from) }); continue; }
                 set_state(Some(GameState { lobby: v["lobby"].as_u64(), connect: v["connect"].as_str().map(String::from) }));
             }
         }
@@ -317,6 +427,8 @@ pub fn on_invite(from: i64, username: String, game: String, lobby: Option<u64>, 
         while v.len() > MAX_PENDING { v.remove(0); }
     }
     emit("invite", inv);
+    // Fenster in der Taskleiste hervorheben (ohne dem laufenden Spiel den Fokus zu stehlen)
+    if let Some(w) = APP.get().and_then(|a| { use tauri::Manager; a.get_webview_window("main") }) { let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational)); }
 }
 
 pub fn list() -> Vec<Incoming> { pending() }
@@ -334,15 +446,15 @@ pub fn send(st: &AppState, user_id: i64) -> Result<(), String> {
 }
 
 /// Einladung annehmen. "injected": ans laufende Spiel gemeldet; "launching": Spiel wird mit Beitritts-Argumenten gestartet.
-pub async fn accept(st: &std::sync::Arc<AppState>, id: u64) -> Result<&'static str, String> {
+pub async fn accept(st: &std::sync::Arc<AppState>, id: u64, replace: bool) -> Result<&'static str, String> {
     // Einladung sofort entnehmen (Doppelklick darf nicht zweimal starten); bei Fehler wieder zurücklegen
     let inv = { let t = now(); let mut v = INVITES.lk(); let p = v.iter().position(|i| i.id == id && t - i.at < TTL_SECS).ok_or_else(|| crate::config::tr("Einladung ist abgelaufen", "The invitation has expired"))?; v.remove(p) };
-    let res = accept_inner(st, &inv).await;
+    let res = accept_inner(st, &inv, replace).await;
     if res.is_err() { INVITES.lk().push(inv); }
     res
 }
 
-async fn accept_inner(st: &std::sync::Arc<AppState>, inv: &Incoming) -> Result<&'static str, String> {
+async fn accept_inner(st: &std::sync::Arc<AppState>, inv: &Incoming, replace: bool) -> Result<&'static str, String> {
     let result = if st.running.lk().contains_key(&inv.game) {
         let peers = crate::wg::refresh_peers(st).await;
         let peer = peers.iter().find(|p| p.user_id == inv.from).ok_or_else(|| crate::config::tr("Der Freund hat keinen Tunnel", "The friend has no tunnel"))?;
@@ -357,7 +469,7 @@ async fn accept_inner(st: &std::sync::Arc<AppState>, inv: &Incoming) -> Result<&
             (None, Some(c)) => safe_args(c)?,
             _ => vec![],
         };
-        crate::games::launch_with(st, &inv.game, &args).await?;
+        crate::games::launch_with(st, &inv.game, &args, replace).await?;
         "launching"
     };
     Ok(result)
@@ -440,6 +552,54 @@ mod tests {
         assert!(sn.packet(&tcp(1001, 0x10, &stream[..6])).is_none()); // Wiederholung
         let s = sn.packet(&tcp(1007, 0x10, &stream[6..])).unwrap();
         assert_eq!(s.lobby, Some(99));
+    }
+
+    #[test]
+    fn game_invites_are_neutralized() {
+        let (src, dst) = (76561197960267001u64, 76561197960267000u64);
+        let mut frame = build_invite(src, dst, Some(4242), None);
+        let orig = frame.clone();
+        let i = neutralize(&mut frame).unwrap();
+        assert_eq!(i, GbeInvite { src, lobby: Some(4242), connect: None });
+        assert_eq!(frame.len(), orig.len());
+        assert_eq!(orig.iter().zip(&frame).filter(|(a, b)| a != b).count(), 1); // genau ein Byte (dest_id)
+        // Friend-Daten (keine Einladung) bleiben unberührt
+        let mut f = friend_msg(5, Some("+x"), 9); let o = f.clone();
+        assert!(neutralize(&mut f).is_none() && f == o);
+        // Strom: zwei Frames in einem Segment
+        let mut stream = vec![];
+        for m in [friend_msg(5, None, 0), build_invite(src, dst, None, Some("+join 7"))] { stream.extend_from_slice(&(m.len() as u32).to_le_bytes()); stream.extend_from_slice(&m); }
+        let mut out = vec![];
+        Walker::default().run(&mut stream, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].connect.as_deref(), Some("+join 7"));
+    }
+
+    #[test]
+    fn gate_rewrites_packet_and_checksum() {
+        let (src, dst) = (76561197960267001u64, 76561197960267000u64);
+        let m = build_invite(src, dst, Some(77), None);
+        let mut data = (m.len() as u32).to_le_bytes().to_vec(); data.extend_from_slice(&m);
+        let mk = |seq: u32, flags: u8, data: &[u8]| {
+            let total = 40 + data.len();
+            let mut p = vec![0x45, 0, (total >> 8) as u8, total as u8, 0, 0, 0, 0, 64, 6, 0, 0, 10, 77, 0, 3, 10, 77, 0, 2];
+            p.extend_from_slice(&PORT.to_be_bytes()); p.extend_from_slice(&40000u16.to_be_bytes());
+            p.extend_from_slice(&seq.to_be_bytes()); p.extend_from_slice(&[0; 4]);
+            p.extend_from_slice(&[0x50, flags, 0, 0, 0, 0, 0, 0]);
+            p.extend_from_slice(data);
+            let ck = tcp_checksum(&p, 20, total); p[36..38].copy_from_slice(&ck.to_be_bytes()); p
+        };
+        let mut g = Gate::default();
+        assert!(g.packet(&mut mk(500, 0x12, &[])).is_empty());
+        let mut pkt = mk(501, 0x18, &data);
+        let orig = pkt.clone();
+        let inv = g.packet(&mut pkt);
+        assert_eq!(inv.len(), 1);
+        assert_ne!(pkt, orig);
+        // gültige Prüfsumme: Summe über alles inkl. Prüfsumme == 0xffff
+        assert_eq!(tcp_checksum(&pkt, 20, pkt.len()), u16::from_be_bytes([pkt[36], pkt[37]]));
+        // Wiederholung wird nicht erneut gemeldet
+        assert!(g.packet(&mut orig.clone()).is_empty());
     }
 
     #[test]

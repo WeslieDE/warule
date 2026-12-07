@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, on } from "./api";
+import { api, on, errMsg } from "./api";
 import { t as tr } from "./i18n";
 import { reportError, reportInfo } from "../components/Toaster";
 import type { GameErrorEvent, AppState, ChatMsg, DownloadItem, Friend, FriendRequest, GameInvite, GameMeta, InstalledGame } from "./types";
@@ -27,7 +27,13 @@ interface Ctx {
   /** Das eigene laufende Spiel bietet Beitreten an (Lobby/Connect-String) -> Einladen möglich */
   inviteReady: boolean;
   dismissInvite: (id: number) => void;
-  acceptInvite: (id: number) => Promise<"injected" | "launching">;
+  acceptInvite: (id: number, replace?: boolean) => Promise<"injected" | "launching">;
+  /** Startet etwas, das ein Spiel startet; läuft schon ein anderes, wird erst nachgefragt (es läuft nur eins gleichzeitig). */
+  withReplace: <T,>(call: (replace: boolean) => Promise<T>) => Promise<T | undefined>;
+  replaceAsk: { id: string; go: () => void } | null;
+  clearReplaceAsk: () => void;
+  /** Freund, dessen Einladung zuletzt eintraf (Freunde-Tab wählt ihn vor) */
+  inviteFrom: number | null;
   addOwnChat: (to: number, text: string) => void;
   setActiveChat: (id: number | null) => void;
   nav: { page: Page; gameId: string | null };
@@ -68,6 +74,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [galleryGame, setGalleryGame] = useState<string | null>(null);
   const [invites, setInvites] = useState<GameInvite[]>([]);
   const [inviteReady, setInviteReady] = useState(false);
+  const [replaceAsk, setReplaceAsk] = useState<{ id: string; go: () => void } | null>(null);
+  const [inviteFrom, setInviteFrom] = useState<number | null>(null);
   const gamesRef = useRef<GameMeta[]>([]);
   gamesRef.current = games;
   const activeChat = useRef<number | null>(null);
@@ -119,6 +127,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       on("session-expired", () => { setApp((a) => (a ? { ...a, logged_in: false } : a)); }),
       on("invite", (i) => {
         setInvites((l) => [...l.filter((x) => !(x.from === i.from && x.game === i.game)), i]);
+        setNav({ page: "friends", gameId: null });
+        setInviteFrom(i.from);
         reportInfo(tr("invite.received", { name: i.username, game: gamesRef.current.find((g) => g.id === i.game)?.name ?? i.game }));
       }),
       on("invite-ready", setInviteReady),
@@ -138,14 +148,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (id !== null) setUnread((u) => (u[id] ? { ...u, [id]: 0 } : u));
   }, []);
   const dismissInvite = useCallback((id: number) => { setInvites((l) => l.filter((i) => i.id !== id)); api.inviteDismiss(id).catch(() => {}); }, []);
-  const acceptInvite = useCallback(async (id: number) => {
+  const acceptInvite = useCallback(async (id: number, replace = false) => {
     try {
-      const r = await api.inviteAccept(id);
+      const r = await api.inviteAccept(id, replace);
       setInvites((l) => l.filter((i) => i.id !== id));
       return r;
     } catch (e) {
       api.inviteList().then(setInvites).catch(() => {}); // abgelaufene Einladungen verschwinden auch im UI
       throw e;
+    }
+  }, []);
+  const withReplace = useCallback(async <T,>(call: (replace: boolean) => Promise<T>): Promise<T | undefined> => {
+    try { return await call(false); } catch (e) {
+      const m = errMsg(e);
+      if (!m.startsWith("OTHER_RUNNING:")) throw e;
+      setReplaceAsk({ id: m.slice("OTHER_RUNNING:".length), go: () => { call(true).catch((x) => reportError(errMsg(x))); } });
+      return undefined;
     }
   }, []);
   const go = useCallback((page: Page, gameId: string | null = null) => setNav({ page, gameId }), []);
@@ -154,9 +172,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ctx>(() => ({
     app, ready, setApp, reloadApp, games, installed, running, wishlist, setWishlist, downloads, friends, requests,
-    chats, unread, invites, inviteReady, dismissInvite, acceptInvite, addOwnChat, setActiveChat, nav, go, galleryGame, openGallery, bg, setBg, gameName, reloadGames, refreshAll, protonReady, gameError, clearGameError: () => setGameError(null),
+    chats, unread, inviteFrom, withReplace, replaceAsk, clearReplaceAsk: () => setReplaceAsk(null), invites, inviteReady, dismissInvite, acceptInvite, addOwnChat, setActiveChat, nav, go, galleryGame, openGallery, bg, setBg, gameName, reloadGames, refreshAll, protonReady, gameError, clearGameError: () => setGameError(null),
     needsProton: (g) => app?.os === "linux" && !!g && !g.linux,
-  }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread, invites, inviteReady, dismissInvite, acceptInvite,
+  }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread, inviteFrom, withReplace, replaceAsk, invites, inviteReady, dismissInvite, acceptInvite,
     addOwnChat, setActiveChat, nav, go, galleryGame, openGallery, bg, gameName, reloadGames, refreshAll, protonReady, gameError]);
 
   return <C.Provider value={value}>{children}</C.Provider>;

@@ -86,7 +86,12 @@ async fn bridge(stream: TcpStream, to_mgr: mpsc::Sender<Vec<u8>>, mut from_mgr: 
         n2.notify_one();
     };
     let down = async move {
-        while let Some(d) = from_mgr.recv().await { if w.write_all(&d).await.is_err() { break } }
+        let mut walker = crate::invite::Walker::default();
+        while let Some(mut d) = from_mgr.recv().await {
+            // Einladungen, die das Spiel eines Freundes direkt per gbe schickt, entschärfen; der Launcher fragt erst nach
+            if sniff { let mut inv = vec![]; walker.run(&mut d, &mut inv); for i in inv { crate::invite::on_gbe_invite(i); } }
+            if w.write_all(&d).await.is_err() { break }
+        }
         let _ = w.shutdown().await;
     };
     tokio::join!(up, down);

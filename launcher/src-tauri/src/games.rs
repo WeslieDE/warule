@@ -313,10 +313,22 @@ fn netns_wanted(st: &AppState, g: &Installed) -> bool {
     st.games_cache.lk().iter().find(|m| m.id == g.id).map(|m| !m.net_ports.is_empty()).unwrap_or(false) || crate::steamemu::has_lib(&PathBuf::from(&g.path))
 }
 
-pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> { launch_with(st, id, &[]).await }
+pub async fn launch(st: &Arc<AppState>, id: &str, replace: bool) -> Result<(), String> { launch_with(st, id, &[], replace).await }
 
 /// Startet das Spiel mit zusätzlichen Startargumenten (z.B. `+connect_lobby <id>` bei angenommener Einladung).
-pub async fn launch_with(st: &Arc<AppState>, id: &str, extra: &[String]) -> Result<(), String> {
+/// `replace`: ein anderes laufendes Spiel wird dafür beendet (es läuft nur eins gleichzeitig – gbe nutzt einen festen Port).
+/// Ohne `replace` kommt der Fehler `OTHER_RUNNING:<GameID>`, damit die Oberfläche vorher nachfragen kann.
+pub async fn launch_with(st: &Arc<AppState>, id: &str, extra: &[String], replace: bool) -> Result<(), String> {
+    let others: Vec<String> = st.running.lk().keys().filter(|k| k.as_str() != id).cloned().collect();
+    if !others.is_empty() {
+        if !replace { return Err(format!("OTHER_RUNNING:{}", others[0])); }
+        for o in &others { let _ = kill(st, o).await; }
+        for _ in 0..200 {
+            if !st.running.lk().keys().any(|k| k.as_str() != id) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        if st.running.lk().keys().any(|k| k.as_str() != id) { return Err(crate::config::tr("Das laufende Spiel konnte nicht beendet werden", "The running game could not be closed")); }
+    }
     let g = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or_else(|| crate::config::tr("Spiel ist nicht installiert", "The game is not installed"))?;
     if st.running.lk().contains_key(id) { return Err(crate::config::tr("Spiel läuft bereits", "The game is already running")); }
     let dir = PathBuf::from(&g.path);

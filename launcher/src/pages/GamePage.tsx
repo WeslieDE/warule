@@ -50,7 +50,7 @@ function Activity({ id }: { id: string }) {
 
 export default function GamePage({ id }: { id: string }) {
   const t = useT();
-  const { games, installed, running, wishlist, setWishlist, downloads, app, go, setBg, reloadGames, nav, protonReady, needsProton } = useApp();
+  const { games, installed, running, wishlist, setWishlist, downloads, app, go, setBg, reloadGames, nav, protonReady, needsProton, withReplace } = useApp();
   const game = games.find((g) => g.id === id);
   const [stats, setStats] = useState<GameStats | null>(null);
   const [wishFriends, setWishFriends] = useState<string[]>([]);
@@ -92,7 +92,7 @@ export default function GamePage({ id }: { id: string }) {
   if (isRunning) main = <><button className="btn-danger px-8 py-3 text-base" onClick={() => setKillAsk(true)}><Skull size={18} />{t("game.quit")}</button>
     <button className="btn-ghost py-3" title={t("shots.takeHint")} onClick={() => run(() => api.takeScreenshot(id))}><Camera size={18} />{t("shots.take")} <kbd className="rounded bg-white/10 px-1.5 text-xs">F12</kbd></button></>;
   else if (dl) main = <button className="btn-ghost px-8 py-3 text-base" onClick={() => go("downloads")}>{dl.state === "queued" ? t("game.queued") : t("game.downloading")} ({dl.total ? Math.round((dl.received / dl.total) * 100) : 0}%)</button>;
-  else if (inst) main = <button className="btn-primary px-8 py-3 text-base disabled:cursor-not-allowed disabled:opacity-40" disabled={blocked} title={blocked ? t("common.noProton") : undefined} onClick={() => run(() => api.launchGame(id))}><Play size={18} />{t("common.play")}</button>;
+  else if (inst) main = <button className="btn-primary px-8 py-3 text-base disabled:cursor-not-allowed disabled:opacity-40" disabled={blocked} title={blocked ? t("common.noProton") : undefined} onClick={() => run(() => withReplace((r) => api.launchGame(id, r)))}><Play size={18} />{t("common.play")}</button>;
   else if (game.removed) main = null;
   else main = <button className="btn-primary px-8 py-3 text-base" onClick={() => run(() => api.installGame(id))}><Download size={18} />{t("game.install")}</button>;
 

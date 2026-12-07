@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useApp } from "./lib/store";
 import Sidebar from "./components/Sidebar";
-import { Modal, Spinner } from "./components/ui";
+import { ConfirmDialog, Modal, Spinner } from "./components/ui";
 import Login from "./pages/Login";
 import Store from "./pages/Store";
 import GamePage from "./pages/GamePage";
@@ -18,7 +18,7 @@ import defaultBg from "./assets/bg-default.jpg";
 
 export default function App() {
   const t = useT();
-  const { app, ready, nav, bg, go, gameError, clearGameError } = useApp();
+  const { app, ready, nav, bg, go, gameError, clearGameError, replaceAsk, clearReplaceAsk, gameName } = useApp();
   if (!ready) return <div className="grid h-full place-items-center"><Spinner className="text-accent" /></div>;
   if (!app?.logged_in) return <><Login /><Toaster /></>;
 
@@ -47,6 +47,8 @@ export default function App() {
         </AnimatePresence>
       </main>
       <Toaster />
+      <ConfirmDialog open={!!replaceAsk} title={t("replace.title")} text={t("replace.text", { running: replaceAsk ? gameName(replaceAsk.id) : "" })}
+        confirmLabel={t("replace.confirm")} onClose={clearReplaceAsk} onConfirm={() => replaceAsk?.go()} />
       <Modal open={!!gameError} onClose={clearGameError} label={t("error.launchFailed")}>
         {gameError && (
           <div className="card w-[34rem] max-w-full p-6">

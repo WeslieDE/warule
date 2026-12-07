@@ -8,7 +8,7 @@ import Connect from "../components/Connect";
 
 export default function Friends() {
   const t = useT();
-  const { friends, requests, chats, unread, addOwnChat, setActiveChat, gameName, setBg, invites, inviteReady, running, dismissInvite, acceptInvite } = useApp();
+  const { friends, requests, chats, unread, addOwnChat, setActiveChat, gameName, setBg, invites, inviteReady, running, dismissInvite, acceptInvite, withReplace, inviteFrom } = useApp();
   const [name, setName] = useState("");
   const [sel, setSel] = useState<number | null>(null);
   const [text, setText] = useState("");
@@ -23,8 +23,9 @@ export default function Friends() {
   const msgs = (sel !== null && chats[sel]) || [];
 
   useEffect(() => setBg(null), [setBg]);
+  useEffect(() => { if (inviteFrom !== null) setSel(inviteFrom); }, [inviteFrom]);
   useEffect(() => { setActiveChat(sel); return () => setActiveChat(null); }, [sel, setActiveChat, msgs.length]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs.length, sel]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [msgs.length, sel, invites.length]);
 
   const act = async (fn: () => Promise<unknown>, ok?: string) => {
     setErr(null); setInfo(null);
@@ -83,7 +84,7 @@ export default function Friends() {
                   </span>
                   <span className="flex shrink-0 gap-1">
                     <button className="btn-primary px-2.5 py-1.5" aria-label={t("invite.accept", { name: i.username })} title={t("invite.acceptHint")}
-                      onClick={() => act(async () => { const r = await acceptInvite(i.id); setInfo(t(r === "launching" ? "invite.launching" : "invite.joined", { game: gameName(i.game) })); })}><Check size={16} /></button>
+                      onClick={() => act(async () => { const r = await withReplace((rep) => acceptInvite(i.id, rep)); if (r) setInfo(t(r === "launching" ? "invite.launching" : "invite.joined", { game: gameName(i.game) })); })}><Check size={16} /></button>
                     <button className="btn-ghost px-2.5 py-1.5" aria-label={t("invite.decline", { name: i.username })} onClick={() => dismissInvite(i.id)}><X size={16} /></button>
                   </span>
                 </li>
@@ -134,6 +135,15 @@ export default function Friends() {
               {msgs.map((m, i) => (
                 <div key={i} className={`flex ${m.mine ? "justify-end" : ""}`}>
                   <span className={`max-w-[70%] break-words rounded-2xl px-3.5 py-2 text-sm ${m.mine ? "bg-accent text-white" : "bg-raised text-slate-200"}`}>{m.text}</span>
+                </div>
+              ))}
+              {invites.filter((i) => i.from === friend.user_id).map((i) => (
+                <div key={i.id} role="alertdialog" aria-label={t("invite.title")} className="mx-auto max-w-sm rounded-card border border-accent/40 bg-accent/10 p-4 text-center">
+                  <p className="text-sm text-white">{t("invite.chatAsk", { name: i.username, game: gameName(i.game) })}</p>
+                  <div className="mt-3 flex justify-center gap-2">
+                    <button className="btn-primary px-4 py-1.5" onClick={() => act(async () => { const r = await withReplace((rep) => acceptInvite(i.id, rep)); if (r) setInfo(t(r === "launching" ? "invite.launching" : "invite.joined", { game: gameName(i.game) })); })}><Check size={16} />{t("invite.join")}</button>
+                    <button className="btn-ghost px-4 py-1.5" onClick={() => dismissInvite(i.id)}><X size={16} />{t("invite.decline", { name: i.username })}</button>
+                  </div>
                 </div>
               ))}
               <div ref={endRef} />

@@ -165,8 +165,10 @@ pub fn helper_main(args: Vec<String>) -> ! {
         let (to_dev, mut from_tunnel) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
         // Einladungen: Zustand des Spiels an den Launcher melden, eingespielte Pakete ins TUN schreiben
         let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let mut invite_connected = false;
         if let Some(sock) = invite_sock {
             if let Ok(s) = tokio::net::UnixStream::connect(&sock).await {
+                invite_connected = true;
                 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
                 let (r, mut w) = s.into_split();
                 tokio::spawn(async move { while let Some(l) = ev_rx.recv().await { if w.write_all(l.as_bytes()).await.is_err() || w.write_all(b"\n").await.is_err() { break } } });
@@ -181,6 +183,8 @@ pub fn helper_main(args: Vec<String>) -> ! {
                 });
             }
         }
+        let ev2 = ev_tx.clone();
+        let gate_on = invite_connected;
         let t1 = tun.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
@@ -204,7 +208,14 @@ pub fn helper_main(args: Vec<String>) -> ! {
             }
         });
         let t2 = tun.clone();
-        tokio::spawn(async move { while let Some(p) = from_tunnel.recv().await { tun::write(t2.get_ref(), &p); } });
+        tokio::spawn(async move {
+            // Einladungen, die das Spiel eines Freundes direkt per gbe schickt, werden entschärft und dem Launcher gemeldet (dort Abfrage)
+            let mut gate = crate::invite::Gate::default();
+            while let Some(mut p) = from_tunnel.recv().await {
+                if gate_on { for i in gate.packet(&mut p) { let _ = ev2.send(serde_json::json!({"invite": {"src": i.src, "lobby": i.lobby, "connect": i.connect}}).to_string()); } }
+                tun::write(t2.get_ref(), &p);
+            }
+        });
         let tcfg = conf.tunnel.clone();
         tokio::spawn(async move {
             if let Err(e) = crate::tunnel::pump(&tcfg, crate::tunnel::Link { from_dev, to_dev }).await { eprintln!("[warule-ns] Tunnel beendet: {e}"); }
