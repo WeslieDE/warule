@@ -39,6 +39,9 @@ pub struct GameMeta {
     pub install_subdir: String,
     pub version: String,
     pub background_url: Option<String>,
+    /// Quadratisches (1:1) Spiel-Icon, z.B. für Discord; fehlt es, wird das Cover (background_url) genutzt
+    #[serde(default)]
+    pub icon_url: Option<String>,
     pub trailer_url: Option<String>,
     pub screenshots: Vec<String>,
     pub download_windows: Option<String>,

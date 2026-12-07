@@ -21,6 +21,7 @@ pub async fn init(data_dir: &str) -> anyhow::Result<SqlitePool> {
     for col in ["ext_size_windows", "ext_size_linux"] {
         let _ = sqlx::query(&format!("ALTER TABLE games ADD COLUMN {col} INTEGER")).execute(&pool).await;
     }
+    let _ = sqlx::query("ALTER TABLE games ADD COLUMN icon_file TEXT").execute(&pool).await;
     let _ = sqlx::query("ALTER TABLE games ADD COLUMN screenshot_paths TEXT NOT NULL DEFAULT ''").execute(&pool).await;
     let _ = sqlx::query("ALTER TABLE games ADD COLUMN net_ports TEXT NOT NULL DEFAULT ''").execute(&pool).await;
     Ok(pool)

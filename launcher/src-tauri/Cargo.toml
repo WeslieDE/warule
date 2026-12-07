@@ -37,7 +37,7 @@ xz2 = { version = "0.1", features = ["static"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-discord-rich-presence = "0.2"
+discord-rich-presence = "1.1"
 open = "5"
 dirs = "5"
 walkdir = "2"

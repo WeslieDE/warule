@@ -13,10 +13,12 @@ const DISCORD_APP_ID: &str = match option_env!("WARULE_DISCORD_APP_ID") { Some(v
 impl AppState {
     pub fn set_presence(&self, game: Option<String>, name: Option<String>) {
         *self.presence.lk() = game.clone();
-        if let Some(tx) = self.ws_tx.lk().as_ref() { let _ = tx.send(WsClient::Presence { game }); }
-        self.discord_set(name);
+        if let Some(tx) = self.ws_tx.lk().as_ref() { let _ = tx.send(WsClient::Presence { game: game.clone() }); }
+        let icon = self.games_cache.lk().iter().find(|m| Some(&m.id) == game.as_ref())
+            .and_then(|m| m.icon_url.clone().or_else(|| m.background_url.clone())).filter(|u| u.starts_with("https://"));
+        self.discord_set(name, icon);
     }
-    fn discord_set(&self, name: Option<String>) {
+    fn discord_set(&self, name: Option<String>, icon: Option<String>) {
         if DISCORD_APP_ID.is_empty() || !self.cfg.lk().discord_enabled { return; }
         let mut d = self.discord.lk();
         if name.is_none() {
@@ -24,13 +26,17 @@ impl AppState {
             return;
         }
         if d.is_none() {
-            let Ok(mut c) = DiscordIpcClient::new(DISCORD_APP_ID) else { return };
+            let mut c = DiscordIpcClient::new(DISCORD_APP_ID);
             if c.connect().is_err() { return; }
             *d = Some(c);
         }
         let n = name.unwrap();
         let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-        let a = activity::Activity::new().details(&n).state("Spielt über Warule").timestamps(activity::Timestamps::new().start(start));
+        // Name überschreibt den App-Namen; status_display_type=Name zeigt "Spielt <Spielname>" statt "Spielt Warule"
+        let mut a = activity::Activity::new().name(&n)
+            .status_display_type(activity::StatusDisplayType::Name)
+            .timestamps(activity::Timestamps::new().start(start));
+        if let Some(u) = icon.as_deref() { a = a.assets(activity::Assets::new().large_image(u).large_text(&n)); }
         if let Some(c) = d.as_mut() { if c.set_activity(a).is_err() { *d = None; } }
     }
 }

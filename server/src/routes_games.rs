@@ -29,11 +29,11 @@ fn valid_id(s: &str) -> bool {
 struct Row {
     id: String, name: String, description: String, kind: String, dependency: Option<String>, save_path: String, screenshot_paths: String, net_ports: String,
     exe_windows: String, exe_linux: String, install_subdir: String, version: String,
-    background_file: Option<String>, trailer_file: Option<String>, zip_windows: Option<String>, zip_linux: Option<String>,
+    background_file: Option<String>, icon_file: Option<String>, trailer_file: Option<String>, zip_windows: Option<String>, zip_linux: Option<String>,
     ext_zip_windows: Option<String>, ext_zip_linux: Option<String>,
     ext_sha_windows: Option<String>, ext_sha_linux: Option<String>, ext_size_windows: Option<i64>, ext_size_linux: Option<i64>,
 }
-const COLS: &str = "id,name,description,kind,dependency,save_path,screenshot_paths,net_ports,exe_windows,exe_linux,install_subdir,version,background_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
+const COLS: &str = "id,name,description,kind,dependency,save_path,screenshot_paths,net_ports,exe_windows,exe_linux,install_subdir,version,background_file,icon_file,trailer_file,zip_windows,zip_linux,ext_zip_windows,ext_zip_linux,ext_sha_windows,ext_sha_linux,ext_size_windows,ext_size_linux";
 
 async fn fsize(db: &SqlitePool, h: &Option<String>) -> u64 {
     match h {
@@ -47,7 +47,7 @@ async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
     let base = &st.cfg.public_url;
     let shots: Vec<(String,)> = sqlx::query_as("SELECT file FROM game_screenshots WHERE game_id=? ORDER BY id").bind(&r.id).fetch_all(&st.db).await?;
     let mut media_names: std::collections::HashMap<String, String> = Default::default();
-    for h in r.background_file.iter().chain(r.trailer_file.iter()).chain(shots.iter().map(|s| &s.0)) {
+    for h in r.background_file.iter().chain(r.icon_file.iter()).chain(r.trailer_file.iter()).chain(shots.iter().map(|s| &s.0)) {
         let m: Option<(String,)> = sqlx::query_as("SELECT mime FROM files WHERE hash=?").bind(h).fetch_optional(&st.db).await?;
         if let Some((m,)) = m { media_names.insert(h.clone(), media_name(h, &m)); }
     }
@@ -59,7 +59,7 @@ async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
     let ext_w = nz(&r.ext_zip_windows).is_some();
     let ext_l = nz(&r.ext_zip_linux).is_some();
     Ok(GameMeta {
-        background_url: media(&r.background_file), trailer_url: media(&r.trailer_file),
+        background_url: media(&r.background_file), icon_url: media(&r.icon_file), trailer_url: media(&r.trailer_file),
         screenshots: shots.iter().filter_map(|s| murl(&s.0)).collect(),
         windows: zw.is_some(), linux: zl.is_some(), download_windows: zw, download_linux: zl,
         size_windows: if ext_w { r.ext_size_windows.unwrap_or(0) as u64 } else { fsize(&st.db, &r.zip_windows).await },
@@ -187,15 +187,16 @@ const IMG: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif"];
 const VID: &[&str] = &["video/mp4", "video/webm"];
 const ZIP: &[&str] = &["application/zip"];
 
-/// Multipart: Textfelder + Dateien (background, trailer, screenshots*, zip_windows, zip_linux). Anlegen oder aktualisieren.
+/// Multipart: Textfelder + Dateien (background, icon, trailer, screenshots*, zip_windows, zip_linux). Anlegen oder aktualisieren.
 async fn upsert(AdminUser(_a): AdminUser, State(st): State<AppState>, mut mp: Multipart) -> ApiResult<Json<serde_json::Value>> {
     let mut t: std::collections::HashMap<String, String> = Default::default();
-    let (mut bg, mut tr, mut zw, mut zl) = (None, None, None, None);
+    let (mut bg, mut ic, mut tr, mut zw, mut zl) = (None, None, None, None, None);
     let mut shots = vec![];
     while let Some(f) = mp.next_field().await.map_err(|e| ApiError::bad(e.to_string()))? {
         let name = f.name().unwrap_or("").to_string();
         match name.as_str() {
             "background" => bg = Some(store_field(&st, f, IMG).await?),
+            "icon" => ic = Some(store_field(&st, f, IMG).await?),
             "trailer" => tr = Some(store_field(&st, f, VID).await?),
             "screenshots" => shots.push(store_field(&st, f, IMG).await?),
             "zip_windows" => zw = Some(store_field(&st, f, ZIP).await?),
@@ -223,7 +224,7 @@ async fn upsert(AdminUser(_a): AdminUser, State(st): State<AppState>, mut mp: Mu
         .bind(g("name")).bind(g("description")).bind(kind).bind(if kind == "dlc" { Some(dep) } else { None })
         .bind(g("save_path")).bind(g("screenshot_paths").lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")).bind(ports_norm(&g("net_ports"))?).bind(g("exe_windows")).bind(g("exe_linux")).bind(g("install_subdir")).bind(g("version")).bind(&id)
         .execute(&st.db).await?;
-    for (col, v) in [("background_file", bg), ("trailer_file", tr)] {
+    for (col, v) in [("background_file", bg), ("icon_file", ic), ("trailer_file", tr)] {
         if let Some(h) = v { sqlx::query(&format!("UPDATE games SET {col}=? WHERE id=?")).bind(h).bind(&id).execute(&st.db).await?; }
     }
     // ZIP je Plattform: Upload ODER externe URL (z.B. S3); das Setzen der einen Quelle leert die andere.

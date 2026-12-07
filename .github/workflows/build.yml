@@ -3,6 +3,10 @@ on:
   push: { branches: [main], tags: ["v*"] }
   pull_request:
 
+env:
+  # Öffentliche Discord-Application-ID (kein Geheimnis) für Rich Presence im Launcher
+  WARULE_DISCORD_APP_ID: "1579361488949485649"
+
 jobs:
   server:
     runs-on: ubuntu-latest

@@ -84,7 +84,7 @@ fn fallback_meta(i: &Installed) -> GameMeta {
         kind: if i.dependency.is_some() { GameKind::Dlc } else { GameKind::Game }, dependency: i.dependency.clone(),
         save_path: i.save_path.clone(), screenshot_paths: i.screenshot_paths.clone(), net_ports: vec![], removed: false,
         windows: !(i.native && IS_LINUX), linux: i.native && IS_LINUX, exe_windows: i.exe.clone(), exe_linux: i.exe.clone(),
-        install_subdir: String::new(), version: i.version.clone(), background_url: None, trailer_url: None, screenshots: vec![],
+        install_subdir: String::new(), version: i.version.clone(), background_url: None, icon_url: None, trailer_url: None, screenshots: vec![],
         download_windows: None, download_linux: None, size_windows: 0, size_linux: 0, sha256_windows: String::new(), sha256_linux: String::new(),
     }
 }

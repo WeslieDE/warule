@@ -24,7 +24,7 @@ Im Admin-Bereich der Website Spiel/DLC anlegen und ZIPs hochladen. Statt eines U
 ```sh
 cd launcher && bun install && cargo tauri build
 ```
-Discord-Presence: Application-ID beim Build setzen (`WARULE_DISCORD_APP_ID=...`).
+Discord-Presence: Application-ID beim Build per `WARULE_DISCORD_APP_ID` (in der CI bereits gesetzt; lokal z.B. `WARULE_DISCORD_APP_ID=... cargo tauri build`).
 Portable Windows-Version: `portable.flag` neben der EXE → Daten liegen in `warule-data/`.
 Standard-Datenordner: Windows `%APPDATA%/warule`, Linux `~/.local/warule`.
 

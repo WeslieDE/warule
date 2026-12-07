@@ -13,7 +13,7 @@ const EN={
 'Spiel hochladen / aktualisieren':'Upload / update game','GameID (a-z, 0-9, . _ -)':'Game ID (a-z, 0-9, . _ -)','Hauptspiel':'Main game','DLC':'DLC',
 'Abhängigkeit (GameID des Hauptspiels, nur DLC)':'Dependency (game ID of the main game, DLC only)','Version':'Version','Unterordner (DLC)':'Subfolder (DLC)',
 'Savegame-Pfad (relativ zum Spielordner)':'Savegame path (relative to the game folder)','Start-Datei Windows':'Windows executable','Start-Datei Linux':'Linux executable',
-'Beschreibung':'Description','Hintergrundbild':'Background image','Trailer (mp4/webm)':'Trailer (mp4/webm)','Vorschaubilder (mehrere, ersetzt bestehende)':'Screenshots (multiple, replaces existing)',
+'Beschreibung':'Description','Hintergrundbild':'Background image','Icon (quadratisch 1:1, z.B. für Discord; leer = Cover)':'Icon (square 1:1, e.g. for Discord; empty = cover)','Trailer (mp4/webm)':'Trailer (mp4/webm)','Vorschaubilder (mehrere, ersetzt bestehende)':'Screenshots (multiple, replaces existing)',
 'ZIP Windows (Upload)':'Windows ZIP (upload)','ZIP Linux (Upload)':'Linux ZIP (upload)','Oder externe ZIP-URL (z.B. S3/Mega)':'Or external ZIP URL (e.g. S3/Mega)',
 'Direkter http(s)-Link, der Range-Requests unterstützt. Ein Upload ersetzt die URL und umgekehrt. SHA-256 und Größe sind optional (ohne SHA-256 wird der Download nicht geprüft).':'Direct http(s) link supporting range requests. An upload replaces the URL and vice versa. SHA-256 and size are optional (without SHA-256 the download is not verified).',
 'ZIP-URL Windows':'Windows ZIP URL','ZIP-URL Linux':'Linux ZIP URL','SHA-256 Windows (optional)':'Windows SHA-256 (optional)','SHA-256 Linux (optional)':'Linux SHA-256 (optional)',
@@ -130,7 +130,7 @@ async function gamesTab(){
     <div><label>Start-Datei Windows</label><input name="exe_windows"></div><div><label>Start-Datei Linux</label><input name="exe_linux"></div></div>
     <label>Beschreibung</label><textarea name="description" rows="4"></textarea>
     <div class="grid2"><div><label>Hintergrundbild</label><input type="file" name="background" accept="image/*"></div><div><label>Trailer (mp4/webm)</label><input type="file" name="trailer" accept="video/mp4,video/webm"></div>
-    <div><label>Vorschaubilder (mehrere, ersetzt bestehende)</label><input type="file" name="screenshots" accept="image/*" multiple></div><div></div>
+    <div><label>Vorschaubilder (mehrere, ersetzt bestehende)</label><input type="file" name="screenshots" accept="image/*" multiple></div><div><label>Icon (quadratisch 1:1, z.B. für Discord; leer = Cover)</label><input type="file" name="icon" accept="image/*"></div>
     <div><label>ZIP Windows (Upload)</label><input type="file" name="zip_windows" accept=".zip"></div><div><label>ZIP Linux (Upload)</label><input type="file" name="zip_linux" accept=".zip"></div></div>
     <h3 style="margin-top:1.2rem">Oder externe ZIP-URL (z.B. S3/Mega)</h3>
     <p class="msg" style="margin:.2rem 0 0;color:var(--dim)">Direkter http(s)-Link, der Range-Requests unterstützt. Ein Upload ersetzt die URL und umgekehrt. SHA-256 und Größe sind optional (ohne SHA-256 wird der Download nicht geprüft).</p>
