@@ -38,6 +38,8 @@ fn probe() -> (NetStatus, Option<PathBuf>) {
         let Some(pasta) = find_pasta() else { return fwd(crate::config::tr("pasta nicht gefunden", "pasta not found")) };
         let mut c = std::process::Command::new(&pasta);
         c.args(["--config-net", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--", "sh", "-c", "test -w /dev/net/tun"]);
+        // Im AppImage zeigt LD_LIBRARY_PATH auf mitgelieferte Bibliotheken, mit denen das System-`sh` abstürzt (z.B. readline) -> Prüfung scheitert fälschlich
+        c.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
         c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
         let Ok(mut child) = c.spawn() else { return fwd(crate::config::tr("pasta konnte nicht gestartet werden", "pasta could not be started")) };
         let t0 = std::time::Instant::now();
