@@ -97,10 +97,9 @@ jobs:
       - name: Release "nightly" aktualisieren
         run: |
           notes="Automatischer Build von main (${GITHUB_SHA::7}), $(date -u +'%Y-%m-%d %H:%M UTC'). Stabile Versionen: siehe die Releases mit Versionsnummer."
-          if gh release view nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release edit nightly --notes "$notes" --title "Aktueller Build (main)"
-          else
-            gh release create nightly --target "$GITHUB_SHA" --prerelease --title "Aktueller Build (main)" --notes "$notes"
-          fi
-          gh release upload nightly artifacts/* --clobber
+          # Immer frisch anlegen: Fehlt der Tag (z.B. vom Mirror entfernt), wird ein Release sonst zum Draft ohne Tag
+          for id in $(gh api "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name=="nightly") | .id'); do
+            gh api -X DELETE "repos/$GH_REPO/releases/$id"
+          done
+          gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly" >/dev/null 2>&1 || true
+          gh release create nightly artifacts/* --target "$GITHUB_SHA" --prerelease --title "Aktueller Build (main)" --notes "$notes"
