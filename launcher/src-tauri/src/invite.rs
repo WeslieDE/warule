@@ -92,8 +92,9 @@ pub fn build_invite(src: u64, dst: u64, lobby: Option<u64>, connect: Option<&str
 }
 
 /// `Common_Message` mit `Friend` (nur Id + Name, ohne AppID): macht den Freund in `GetFriendCount`/`GetFriendByIndex` sichtbar.
-pub fn build_friend(id: u64, name: &str) -> Vec<u8> {
+pub fn build_friend(id: u64, name: &str, appid: u32) -> Vec<u8> {
     let mut f = vec![]; put_num(&mut f, 1, id); put_len(&mut f, 2, name.as_bytes());
+    if appid != 0 { put_num(&mut f, 4, u64::from(appid)); }
     let mut m = vec![]; put_num(&mut m, 1, id); put_len(&mut m, 9, &f);
     m
 }
@@ -195,16 +196,22 @@ pub fn stop() {
 /// Läuft, solange das Spiel läuft; wiederholt sich, weil gbe Freunde beim Trennen vergisst und das Spiel evtl. noch nicht lauscht.
 pub fn start_sync(st: std::sync::Arc<AppState>, game: String) {
     tokio::spawn(async move {
+        let mut once = std::collections::HashSet::new();
+        let appid = crate::steamemu::app_id(&game);
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;
             if SINK.lk().is_none() || !st.running.lk().contains_key(&game) { return; }
             let my = st.cfg.lk().wg.as_ref().map(|w| w.address.clone()).unwrap_or_default();
             let Ok(dst) = my.split('/').next().unwrap_or("").parse::<Ipv4Addr>() else { continue };
             let (peers, friends) = (st.peers.lk().clone(), st.friends.lk().clone());
+            let forward = matches!(SINK.lk().as_ref(), Some(Sink::Udp));
             for p in peers {
-                if friends.iter().any(|f| f.user_id == p.user_id && f.game.as_deref() == Some(game.as_str())) { continue; }
+                let same = friends.iter().any(|f| f.user_id == p.user_id && f.game.as_deref() == Some(game.as_str()));
+                // Ohne Namespace (z.B. Windows) kommen die Selbstmeldungen der Mitspieler evtl. nicht an (TCP): einmalig mit AppID einspielen
+                if same && (!forward || !once.insert(p.user_id)) { continue; }
+                if !same { once.remove(&p.user_id); }
                 let Ok(src) = p.ip.parse::<Ipv4Addr>() else { continue };
-                let _ = deliver(src, dst, build_friend(crate::steamemu::steam_id(&p.ip), &p.username)).await;
+                let _ = deliver(src, dst, build_friend(crate::steamemu::steam_id(&p.ip), &p.username, if same { appid } else { 0 })).await;
             }
         }
     });
@@ -332,7 +339,7 @@ mod tests {
 
     #[test]
     fn friend_entry_roundtrip() {
-        let m = build_friend(76561197960267001, "alice");
+        let m = build_friend(76561197960267001, "alice", 480);
         let s = parse_friend(&m).unwrap();
         assert_eq!(s, GameState::default());
         let top = fields(&m).unwrap();
