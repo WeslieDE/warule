@@ -38,11 +38,34 @@ pub struct SaveStatus { pub state: String, pub updated_at: Option<i64>, pub size
 pub const IS_LINUX: bool = cfg!(target_os = "linux");
 
 impl AppState {
+    /// Spieleliste vom Server, ergänzt um alle installierten Spiele, die der Server nicht (mehr) kennt – aus dem lokalen Zwischenspeicher.
     pub async fn games(&self) -> Result<Vec<GameMeta>, String> {
-        match self.get::<Vec<GameMeta>>("/api/games").await {
-            Ok(g) => { *self.games_cache.lk() = g.clone(); Ok(g) }
-            Err(e) => { let c = self.games_cache.lk().clone(); if c.is_empty() { Err(e) } else { Ok(c) } }
-        }
+        let (base, online) = match self.get::<Vec<GameMeta>>("/api/games").await {
+            Ok(g) => (g, true),
+            Err(e) => { let c = self.games_cache.lk().clone(); if c.is_empty() && self.cfg.lk().installed.is_empty() { return Err(e); } (c.into_iter().filter(|m| !m.removed).collect(), false) }
+        };
+        let merged = {
+            let mut cfg = self.cfg.lk();
+            let mut changed = false;
+            if online {
+                for i in cfg.installed.iter_mut() {
+                    if let Some(m) = base.iter().find(|m| m.id == i.id) {
+                        if i.meta.as_ref().map(|o| serde_json::to_string(o).ok() != serde_json::to_string(m).ok()).unwrap_or(true) { i.meta = Some(m.clone()); changed = true; }
+                    }
+                }
+                if changed { cfg.save(); }
+            }
+            let mut out = base;
+            for i in cfg.installed.iter() {
+                if out.iter().any(|m| m.id == i.id) { continue; }
+                let mut m = i.meta.clone().unwrap_or_else(|| fallback_meta(i));
+                m.removed = online;
+                out.push(m);
+            }
+            out
+        };
+        *self.games_cache.lk() = merged.clone();
+        Ok(merged)
     }
     pub fn list_installed(&self) -> Vec<InstalledGame> {
         let c = self.cfg.lk();
@@ -51,6 +74,18 @@ impl AppState {
             dlcs: c.installed.iter().filter(|d| d.dependency.as_deref() == Some(&g.id)).map(|d| d.id.clone()).collect(),
             playtime_seconds: c.playtime.get(&g.id).copied().unwrap_or(0), last_played: c.last_played.get(&g.id).copied(),
         }).collect()
+    }
+}
+
+/// Notbehelf für Spiele, die vor dem Zwischenspeicher installiert wurden: Metadaten aus dem Installationseintrag.
+fn fallback_meta(i: &Installed) -> GameMeta {
+    GameMeta {
+        id: i.id.clone(), name: i.name.clone(), description: String::new(),
+        kind: if i.dependency.is_some() { GameKind::Dlc } else { GameKind::Game }, dependency: i.dependency.clone(),
+        save_path: i.save_path.clone(), screenshot_paths: i.screenshot_paths.clone(), net_ports: vec![], removed: false,
+        windows: !(i.native && IS_LINUX), linux: i.native && IS_LINUX, exe_windows: i.exe.clone(), exe_linux: i.exe.clone(),
+        install_subdir: String::new(), version: i.version.clone(), background_url: None, trailer_url: None, screenshots: vec![],
+        download_windows: None, download_linux: None, size_windows: 0, size_linux: 0, sha256_windows: String::new(), sha256_linux: String::new(),
     }
 }
 
@@ -97,7 +132,7 @@ pub async fn finish_install(st: &Arc<AppState>, meta: &GameMeta, target: &Path, 
     c.installed.push(Installed {
         id: meta.id.clone(), name: meta.name.clone(), version: meta.version.clone(), installed_at: now(),
         path: target.to_string_lossy().into(), dependency: if meta.kind == GameKind::Dlc { meta.dependency.clone() } else { None },
-        native, exe: if native && IS_LINUX { meta.exe_linux.clone() } else { meta.exe_windows.clone() }, save_path: meta.save_path.clone(), screenshot_paths: meta.screenshot_paths.clone(),
+        native, exe: if native && IS_LINUX { meta.exe_linux.clone() } else { meta.exe_windows.clone() }, save_path: meta.save_path.clone(), screenshot_paths: meta.screenshot_paths.clone(), meta: Some(meta.clone()),
     });
     c.save();
     Ok(())

@@ -1,6 +1,6 @@
 export interface GameMeta {
   id: string; name: string; description: string; kind: "game" | "dlc"; dependency: string | null;
-  save_path: string; screenshot_paths?: string[]; net_ports?: { proto: "tcp" | "udp"; port: number }[]; windows: boolean; linux: boolean; exe_windows: string; exe_linux: string;
+  save_path: string; screenshot_paths?: string[]; removed?: boolean; net_ports?: { proto: "tcp" | "udp"; port: number }[]; windows: boolean; linux: boolean; exe_windows: string; exe_linux: string;
   install_subdir: string; version: string; background_url: string | null; trailer_url: string | null;
   screenshots: string[]; download_windows: string | null; download_linux: string | null;
   size_windows: number; size_linux: number;

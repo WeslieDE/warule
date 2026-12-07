@@ -28,6 +28,9 @@ pub struct GameMeta {
     /// Netzwerk-Ports, die das Spiel nutzt (für die Direktverbindung zu Freunden)
     #[serde(default)]
     pub net_ports: Vec<NetPort>,
+    /// Nur im Launcher: Der Server kennt das Spiel nicht mehr (Daten aus dem lokalen Zwischenspeicher)
+    #[serde(default)]
+    pub removed: bool,
     pub windows: bool,
     pub linux: bool,
     pub exe_windows: String,

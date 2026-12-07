@@ -12,7 +12,7 @@ export default function Store() {
   useEffect(() => setBg(null), [setBg]);
   useEffect(() => { refreshAll(); }, [refreshAll]); // bei jedem Aufruf still im Hintergrund aktualisieren
   const list = useMemo(
-    () => games.filter((g) => g.kind === "game" && g.name.toLowerCase().includes(q.trim().toLowerCase())),
+    () => games.filter((g) => g.kind === "game" && !g.removed && g.name.toLowerCase().includes(q.trim().toLowerCase())),
     [games, q],
   );
   return (

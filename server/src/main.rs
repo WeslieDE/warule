@@ -16,6 +16,7 @@ async fn main() -> anyhow::Result<()> {
     let st = state::AppState {
         db: pool, cfg: Arc::new(cfg.clone()), hub: Default::default(), login_fails: Default::default(), wg_pubkey: Arc::new(wg_pub),
     };
+    routes_games::migrate_media(&st).await;
     wg::sync_friends(&st).await;
     let index = format!("{web_dir}/index.html");
     let app = Router::new()
@@ -23,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(routes_games::router())
         .merge(routes_user::router())
         .merge(routes_screenshots::router())
+        .nest_service("/media", ServeDir::new(format!("{}/media", cfg.data_dir)))
         .route("/api/site", get(site_info))
         .route("/api/wg/enroll", post(wg::enroll))
         .route("/api/wg/peers", get(wg::peers))

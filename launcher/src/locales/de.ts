@@ -51,6 +51,7 @@ const de: Record<string, string> = {
   "library.wishlist": "Wunschliste",
   "library.wishlistEmpty": "Deine Wunschliste ist leer.",
   "game.notFound": "Spiel nicht gefunden.",
+  "game.removed": "Dieses Spiel wurde vom Server entfernt. Du kannst es weiter spielen oder deinstallieren; Updates und Cloud-Saves sind nicht mehr verfügbar.",
   "game.quit": "Spiel beenden",
   "game.queued": "In Warteschlange",
   "game.downloading": "Wird geladen",

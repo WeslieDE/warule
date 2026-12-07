@@ -31,7 +31,7 @@ export default function Library() {
     });
   }, [installed, games, sizes, sort]);
 
-  const wished = games.filter((g) => wishlist.includes(g.id));
+  const wished = games.filter((g) => !g.removed && wishlist.includes(g.id));
   const Th = ({ k, label, right }: { k: SortKey; label: string; right?: boolean }) => (
     <th scope="col" aria-sort={sort.key === k ? (sort.asc ? "ascending" : "descending") : "none"} className={`px-4 py-3 font-semibold ${right ? "text-right" : "text-left"}`}>
       <button className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-white ${sort.key === k ? "text-white" : ""}`}

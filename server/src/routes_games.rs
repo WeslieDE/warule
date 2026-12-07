@@ -16,7 +16,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/games", get(list))
         .route("/api/games/{id}", get(one))
-        .route("/media/{hash}", get(media))
         .route("/dl/{hash}", get(download))
         .route("/api/admin/games", post(upsert))
         .route("/api/admin/games/{id}", delete(remove))
@@ -47,7 +46,13 @@ fn nz(s: &Option<String>) -> Option<String> { s.clone().filter(|x| !x.is_empty()
 async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
     let base = &st.cfg.public_url;
     let shots: Vec<(String,)> = sqlx::query_as("SELECT file FROM game_screenshots WHERE game_id=? ORDER BY id").bind(&r.id).fetch_all(&st.db).await?;
-    let media = |h: &Option<String>| h.as_ref().map(|h| format!("{base}/media/{h}"));
+    let mut media_names: std::collections::HashMap<String, String> = Default::default();
+    for h in r.background_file.iter().chain(r.trailer_file.iter()).chain(shots.iter().map(|s| &s.0)) {
+        let m: Option<(String,)> = sqlx::query_as("SELECT mime FROM files WHERE hash=?").bind(h).fetch_optional(&st.db).await?;
+        if let Some((m,)) = m { media_names.insert(h.clone(), media_name(h, &m)); }
+    }
+    let murl = |h: &String| media_names.get(h).map(|n| format!("{base}/media/{n}"));
+    let media = |h: &Option<String>| h.as_ref().and_then(|h| murl(h));
     // ZIP: externe URL hat Vorrang, sonst hochgeladene Datei
     let dl = |ext: &Option<String>, file: &Option<String>| nz(ext).or_else(|| file.as_ref().map(|h| format!("{base}/dl/{h}")));
     let (zw, zl) = (dl(&r.ext_zip_windows, &r.zip_windows), dl(&r.ext_zip_linux, &r.zip_linux));
@@ -55,7 +60,7 @@ async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
     let ext_l = nz(&r.ext_zip_linux).is_some();
     Ok(GameMeta {
         background_url: media(&r.background_file), trailer_url: media(&r.trailer_file),
-        screenshots: shots.into_iter().map(|s| format!("{base}/media/{}", s.0)).collect(),
+        screenshots: shots.iter().filter_map(|s| murl(&s.0)).collect(),
         windows: zw.is_some(), linux: zl.is_some(), download_windows: zw, download_linux: zl,
         size_windows: if ext_w { r.ext_size_windows.unwrap_or(0) as u64 } else { fsize(&st.db, &r.zip_windows).await },
         size_linux: if ext_l { r.ext_size_linux.unwrap_or(0) as u64 } else { fsize(&st.db, &r.zip_linux).await },
@@ -65,7 +70,7 @@ async fn to_meta(st: &AppState, r: Row) -> ApiResult<GameMeta> {
         kind: if r.kind == "dlc" { GameKind::Dlc } else { GameKind::Game },
         dependency: r.dependency.filter(|s| !s.is_empty()),
         id: r.id, name: r.name, description: r.description, save_path: r.save_path,
-        net_ports: parse_ports(&r.net_ports),
+        net_ports: parse_ports(&r.net_ports), removed: false,
         screenshot_paths: r.screenshot_paths.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
         exe_windows: r.exe_windows, exe_linux: r.exe_linux, install_subdir: r.install_subdir, version: r.version,
     })
@@ -101,6 +106,23 @@ fn ports_norm(s: &str) -> Result<String, ApiError> {
     }
     Ok(out.join("\n"))
 }
+/// Dateiname für Medien (Bilder/Videos): <sha256>.<endung>; werden direkt per ServeDir unter /media ausgeliefert.
+pub fn media_name(hash: &str, mime: &str) -> String {
+    let ext = match mime { "image/png" => "png", "image/jpeg" => "jpg", "image/webp" => "webp", "image/gif" => "gif", "video/mp4" => "mp4", "video/webm" => "webm", _ => "bin" };
+    format!("{hash}.{ext}")
+}
+fn is_media(mime: &str) -> bool { mime.starts_with("image/") || mime.starts_with("video/") }
+
+/// Einmalige Migration: bestehende Medien aus files/<hash> nach media/<hash>.<ext> verschieben.
+pub async fn migrate_media(st: &AppState) {
+    let Ok(rows) = sqlx::query_as::<_, (String, String)>("SELECT hash,mime FROM files").fetch_all(&st.db).await else { return };
+    let dir = format!("{}/media", st.cfg.data_dir);
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    for (h, m) in rows.into_iter().filter(|(_, m)| is_media(m)) {
+        let old = format!("{}/files/{h}", st.cfg.data_dir);
+        if tokio::fs::metadata(&old).await.is_ok() { let _ = tokio::fs::rename(&old, format!("{dir}/{}", media_name(&h, &m))).await; }
+    }
+}
 fn valid_hash(h: &str) -> bool { h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) }
 
 async fn serve(st: &AppState, hash: String, req: Request) -> ApiResult<Response> {
@@ -112,7 +134,6 @@ async fn serve(st: &AppState, hash: String, req: Request) -> ApiResult<Response>
     Ok(res.map(axum::body::Body::new))
 }
 
-async fn media(State(st): State<AppState>, Path(hash): Path<String>, req: Request) -> ApiResult<Response> { serve(&st, hash, req).await }
 async fn download(_u: AuthUser, State(st): State<AppState>, Path(hash): Path<String>, req: Request) -> ApiResult<Response> { serve(&st, hash, req).await }
 
 fn sniff(head: &[u8]) -> Option<&'static str> {
@@ -129,7 +150,9 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
 /// Streamt ein Upload-Feld nach data/files/<sha256>; Dateiname/Typ des Clients werden ignoriert.
 async fn store_field(st: &AppState, mut f: axum::extract::multipart::Field<'_>, allowed: &[&str]) -> ApiResult<String> {
     let dir = format!("{}/files", st.cfg.data_dir);
+    let mdir = format!("{}/media", st.cfg.data_dir);
     tokio::fs::create_dir_all(&dir).await?;
+    tokio::fs::create_dir_all(&mdir).await?;
     let tmp = format!("{dir}/tmp-{}", rand_token(8));
     let mut file = tokio::fs::File::create(&tmp).await?;
     let mut hasher = Sha256::new();
@@ -153,7 +176,9 @@ async fn store_field(st: &AppState, mut f: axum::extract::multipart::Field<'_>, 
         return Err(res.err().unwrap_or_else(|| ApiError::bad("Dateityp nicht erlaubt")));
     }
     let hash = hex::encode(hasher.finalize());
-    tokio::fs::rename(&tmp, format!("{dir}/{hash}")).await?;
+    let m = mime.unwrap();
+    let target = if is_media(m) { format!("{mdir}/{}", media_name(&hash, m)) } else { format!("{dir}/{hash}") };
+    tokio::fs::rename(&tmp, target).await?;
     sqlx::query("INSERT OR IGNORE INTO files(hash,mime,size) VALUES(?,?,?)").bind(&hash).bind(mime.unwrap()).bind(size as i64).execute(&st.db).await?;
     Ok(hash)
 }

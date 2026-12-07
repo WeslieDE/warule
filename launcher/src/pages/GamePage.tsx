@@ -93,6 +93,7 @@ export default function GamePage({ id }: { id: string }) {
     <button className="btn-ghost py-3" title={t("shots.takeHint")} onClick={() => run(() => api.takeScreenshot(id))}><Camera size={18} />{t("shots.take")} <kbd className="rounded bg-white/10 px-1.5 text-xs">F12</kbd></button></>;
   else if (dl) main = <button className="btn-ghost px-8 py-3 text-base" onClick={() => go("downloads")}>{dl.state === "queued" ? t("game.queued") : t("game.downloading")} ({dl.total ? Math.round((dl.received / dl.total) * 100) : 0}%)</button>;
   else if (inst) main = <button className="btn-primary px-8 py-3 text-base disabled:cursor-not-allowed disabled:opacity-40" disabled={blocked} title={blocked ? t("common.noProton") : undefined} onClick={() => run(() => api.launchGame(id))}><Play size={18} />{t("common.play")}</button>;
+  else if (game.removed) main = null;
   else main = <button className="btn-primary px-8 py-3 text-base" onClick={() => run(() => api.installGame(id))}><Download size={18} />{t("game.install")}</button>;
 
   return (
@@ -106,13 +107,14 @@ export default function GamePage({ id }: { id: string }) {
           {!!size && <span className="rounded-full bg-white/10 px-2.5 py-1">{fmtBytes(size)}</span>}
         </div>
         <h1 className="mt-3 text-5xl font-black tracking-tight text-white">{game.name}</h1>
+        {game.removed && <p className="mt-2 text-sm text-amber-300">{t("game.removed")}</p>}
         {noLinuxBuild && <p className="mt-2 text-sm text-accent-hover">{t("game.noLinuxBuild")}</p>}
         <p className="mt-4 whitespace-pre-line text-slate-300">{game.description}</p>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           {main}
-          <button className={wished ? "btn-primary" : "btn-ghost"} aria-pressed={wished} onClick={toggleWish}>
+          {!game.removed && <button className={wished ? "btn-primary" : "btn-ghost"} aria-pressed={wished} onClick={toggleWish}>
             <Heart size={16} fill={wished ? "currentColor" : "none"} />{wished ? t("game.onWishlist") : t("game.wishlist")}
-          </button>
+          </button>}
           {inst && !isRunning && <button className="btn-danger" onClick={() => setConfirm(true)}><Trash2 size={16} />{t("game.uninstall")}</button>}
         </div>
         {inst && <div className="mt-4"><CloudSave id={id} /></div>}

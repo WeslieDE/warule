@@ -15,6 +15,9 @@ pub struct Installed {
     pub save_path: String,
     #[serde(default)]
     pub screenshot_paths: Vec<String>,
+    /// Metadaten des Spiels (Offline-Zwischenspeicher, damit es auch ohne Server bzw. nach Löschung dort nutzbar bleibt)
+    #[serde(default)]
+    pub meta: Option<warule_proto::GameMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
