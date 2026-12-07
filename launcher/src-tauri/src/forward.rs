@@ -129,6 +129,7 @@ pub fn start(cfg: TunnelCfg, peers: Vec<WgPeer>, ports: Vec<NetPort>, transport:
                     let mut buf = vec![0u8; 65536];
                     loop {
                         let Ok((n, src)) = sock.recv_from(&mut buf).await else { continue };
+                    if port == crate::steamemu::PORT { crate::invite::sniff_payload(&buf[..n]); }
                         if cmd_tx.send(Cmd::UdpOut { peer, port, src, data: buf[..n].to_vec(), reply: r_tx.clone() }).await.is_err() { return }
                         notify.notify_one();
                     }

@@ -1,4 +1,4 @@
-mod api; mod config; mod downloads; mod forward; mod games; mod netns; mod runners; mod screenshots; mod social; mod steamemu; pub mod tunnel; mod wg;
+mod api; mod config; mod downloads; mod forward; mod games; mod invite; mod netns; mod runners; mod screenshots; mod social; mod steamemu; pub mod tunnel; mod wg;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use config::*;
@@ -169,6 +169,11 @@ fn enc(s: &str) -> String { urlencoding::encode(s).into_owned() }
 #[tauri::command] fn list_installed(st: S) -> Vec<games::InstalledGame> { st.list_installed() }
 #[tauri::command] async fn install_game(st: S<'_>, id: String) -> R<()> { games::install(st.inner(), &id).await }
 #[tauri::command] fn uninstall_game(st: S, id: String) -> R<()> { games::uninstall(&st, &id) }
+#[tauri::command] fn invite_send(st: S<'_>, user_id: i64) -> R<()> { invite::send(st.inner(), user_id) }
+#[tauri::command] async fn invite_accept(st: S<'_>, id: u64) -> R<&'static str> { invite::accept(st.inner(), id).await }
+#[tauri::command] fn invite_dismiss(id: u64) { invite::dismiss(id) }
+#[tauri::command] fn invite_list() -> Vec<invite::Incoming> { invite::list() }
+#[tauri::command] fn invite_ready() -> bool { invite::ready() }
 #[tauri::command] async fn launch_game(st: S<'_>, id: String) -> R<()> { games::launch(st.inner(), &id).await }
 /// Linux: ist ein Proton-Runner installiert? (Windows: immer true)
 #[tauri::command] fn set_lang(lang: String) { config::set_lang(&lang); }
@@ -244,6 +249,7 @@ pub fn run() {
             let _ = std::fs::create_dir_all(screenshots::dir());
             let _ = app.asset_protocol_scope().allow_directory(screenshots::dir(), true);
             app.manage(st.clone());
+            invite::init(app.handle().clone());
             { let s = st.clone(); supervised("downloads", move || downloads::worker(s.clone())); }
             { let s = st.clone(); supervised("websocket", move || social::ws_loop(s.clone())); }
             tauri::async_runtime::spawn(wg::ensure(st.clone()));
@@ -262,7 +268,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, net_status, friend_addresses, installed_sizes, set_lang, proton_ready, kill_game, save_status, set_server_url, login, logout, set_install_dir, set_discord_enabled, list_games, game_stats,
-            wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, running_games,
+            wishlist, wishlist_add, wishlist_remove, wishlist_friends, list_installed, install_game, uninstall_game, launch_game, invite_send, invite_accept, invite_dismiss, invite_list, invite_ready, running_games,
             list_downloads, pause_download, resume_download, cancel_download, friends, friend_requests, friend_add, friend_accept, friend_remove,
             friend_games, send_chat, set_share_screenshots, list_screenshots, take_screenshot, delete_screenshot, open_screenshot, shared_screenshots, screenshot_image, game_activity, list_runners, install_runner, remove_runner, set_default_runner
         ])

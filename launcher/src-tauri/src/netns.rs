@@ -150,6 +150,8 @@ pub fn helper_main(args: Vec<String>) -> ! {
     let Some(prog) = args.first().cloned() else { fail("kein Programm".into()) };
     let conf: NsConf = match std::env::var("WARULE_NS_CONF").ok().and_then(|s| serde_json::from_str(&s).ok()) { Some(c) => c, None => fail("Konfiguration fehlt".into()) };
     std::env::remove_var("WARULE_NS_CONF");
+    let invite_sock = std::env::var("WARULE_INVITE_SOCK").ok();
+    std::env::remove_var("WARULE_INVITE_SOCK");
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap_or_else(|e| fail(e.to_string()));
     let code = rt.block_on(async move {
         let tun = match conf.tunnel.ip().ok_or("ungültige VPN-Adresse".to_string()).and_then(|ip| tun::create("wr0", ip, conf.tunnel.prefix(), 1420).map_err(|e| format!("TUN: {e}"))) {
@@ -159,13 +161,40 @@ pub fn helper_main(args: Vec<String>) -> ! {
         // Tunnel: TUN <-> boringtun <-> UDP
         let (to_tunnel, from_dev) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
         let (to_dev, mut from_tunnel) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
+        // Einladungen: Zustand des Spiels an den Launcher melden, eingespielte Pakete ins TUN schreiben
+        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        if let Some(sock) = invite_sock {
+            if let Ok(s) = tokio::net::UnixStream::connect(&sock).await {
+                use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+                let (r, mut w) = s.into_split();
+                tokio::spawn(async move { while let Some(l) = ev_rx.recv().await { if w.write_all(l.as_bytes()).await.is_err() || w.write_all(b"\n").await.is_err() { break } } });
+                let t3 = tun.clone();
+                tokio::spawn(async move {
+                    let mut lines = tokio::io::BufReader::new(r).lines();
+                    while let Ok(Some(l)) = lines.next_line().await {
+                        let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) else { continue };
+                        let (Some(src), Some(dst), Some(data)) = (v["src"].as_str().and_then(|s| s.parse().ok()), v["dst"].as_str().and_then(|s| s.parse().ok()), v["data"].as_str().and_then(|s| hex::decode(s).ok())) else { continue };
+                        tun::write(t3.get_ref(), &crate::invite::ip_packet(src, dst, &data));
+                    }
+                });
+            }
+        }
         let t1 = tun.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
+            let mut last: Option<crate::invite::GameState> = None;
             loop {
                 let Ok(mut g) = t1.readable().await else { break };
                 match g.try_io(|f| tun::read(f.get_ref(), &mut buf)) {
-                    Ok(Ok(n)) => { if to_tunnel.send(buf[..n].to_vec()).await.is_err() { break } }
+                    Ok(Ok(n)) => {
+                        if let Some(s) = crate::invite::sniff_ip(&buf[..n]) {
+                            if last.as_ref() != Some(&s) {
+                                let _ = ev_tx.send(serde_json::json!({"lobby": s.lobby, "connect": s.connect}).to_string());
+                                last = Some(s);
+                            }
+                        }
+                        if to_tunnel.send(buf[..n].to_vec()).await.is_err() { break }
+                    }
                     Ok(Err(_)) => break,
                     Err(_) => continue,
                 }

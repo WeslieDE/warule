@@ -28,6 +28,7 @@ list_installed() -> InstalledGame[] ; install_game(id) ; uninstall_game(id) ; la
 list_downloads() -> DownloadItem[] ; pause_download(id) ; resume_download(id) ; cancel_download(id)
 friends() -> Friend[] ; friend_requests() -> FriendRequest[] ; friend_add(username) ; friend_accept(userId) ; friend_remove(userId)
 friend_games(userId) -> [string, number][]  (GameID, Sekunden) ; send_chat(to:number, text)
+invite_send(userId) ; invite_accept(id) -> "injected"|"launching" ; invite_dismiss(id) ; invite_list() -> {id,from,username,game,at}[] ; invite_ready() -> bool
 list_runners() -> RunnersInfo (nur Linux) ; install_runner(name, url) ; remove_runner(name) ; set_default_runner(name)
   (Runner-Downloads erscheinen in list_downloads mit id "runner:<name>")
 
@@ -52,6 +53,8 @@ Namespace-Helfer: `warule --ns-helper -- <programm> <args>` (intern; Konfigurati
 "friends"    payload Friend[]        (Snapshot bei jeder Änderung)
 "friend-requests-changed"  payload null  (neu laden)
 "chat"       payload { from:number, username:string, text:string }
+"invite"     payload { id, from, username, game, at }  (Einladung eines Freundes; ans Spiel erst nach invite_accept)
+"invite-ready" payload bool  (das eigene Spiel bietet Beitreten an -> invite_send möglich)
 "screenshots-changed" payload null (Galerie neu laden) ; "screenshot-taken" { id, game_id, source } ; "screenshot-error" string
 "games-changed" payload null (Installations-/Laufstatus geändert -> list_installed/running_games neu laden)
 "session-expired" payload null -> zurück zum Login

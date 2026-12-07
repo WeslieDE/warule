@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus, Shot, ScreenshotInfo, ActivityItem, NetStatus, FriendAddr,
+  AppState, DownloadItem, Friend, FriendRequest, GameMeta, GameStats, InstalledGame, RunnersInfo, ChatEvent, GameErrorEvent, SaveStatus, Shot, ScreenshotInfo, ActivityItem, NetStatus, FriendAddr, GameInvite,
 } from "./types";
 
 export const api = {
@@ -37,6 +37,11 @@ export const api = {
   killGame: (id: string) => invoke<void>("kill_game", { id }),
   saveStatus: (id: string) => invoke<SaveStatus>("save_status", { id }),
   launchGame: (id: string) => invoke<void>("launch_game", { id }),
+  inviteSend: (userId: number) => invoke<void>("invite_send", { userId }),
+  inviteAccept: (id: number) => invoke<"injected" | "launching">("invite_accept", { id }),
+  inviteDismiss: (id: number) => invoke<void>("invite_dismiss", { id }),
+  inviteList: () => invoke<GameInvite[]>("invite_list"),
+  inviteReady: () => invoke<boolean>("invite_ready"),
   runningGames: () => invoke<string[]>("running_games"),
 
   listDownloads: () => invoke<DownloadItem[]>("list_downloads"),
@@ -69,6 +74,8 @@ export interface EventMap {
   "screenshot-taken": { id: string; game_id: string; source: string };
   "screenshot-error": string;
   "session-expired": null;
+  invite: GameInvite;
+  "invite-ready": boolean;
 }
 
 /** Event-Listener, der ohne Tauri-Runtime nicht crasht. Gibt Aufräumfunktion zurück. */

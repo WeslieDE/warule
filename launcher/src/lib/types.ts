@@ -18,6 +18,7 @@ export interface AppState {
 export interface RunnerRelease { name: string; tag: string; kind: "GE-Proton" | "CachyOS"; url: string; size: number }
 export interface RunnersInfo { available: RunnerRelease[]; installed: string[]; default: string | null }
 export interface ChatEvent { from: number; username: string; text: string }
+export interface GameInvite { id: number; from: number; username: string; game: string; at: number }
 export interface ChatMsg { mine: boolean; text: string; ts: number }
 
 export interface GameErrorEvent { id: string; name: string; message: string; log: string; log_path: string }

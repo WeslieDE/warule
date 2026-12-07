@@ -82,6 +82,7 @@ pub async fn ws_loop(st: Arc<AppState>) {
                                 let _ = st2.app.emit("friends", list);
                             }
                             WsServer::Chat { from, username, text } => { let _ = st2.app.emit("chat", serde_json::json!({"from": from, "username": username, "text": text})); }
+                            WsServer::Invite { from, username, game, lobby, connect } => crate::invite::on_invite(from, username, game, lobby, connect),
                             WsServer::FriendsChanged => {
                                 let _ = st2.app.emit("friend-requests-changed", ());
                                 if let Ok(f) = st2.get::<Vec<Friend>>("/api/friends").await { *st2.friends.lk() = f.clone(); let _ = st2.app.emit("friends", f); }

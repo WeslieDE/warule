@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { UserPlus, Check, X, Trash2, Send, MessageSquare } from "lucide-react";
+import { UserPlus, Check, X, Trash2, Send, MessageSquare, Gamepad2 } from "lucide-react";
 import { api, errMsg } from "../lib/api";
 import { useApp } from "../lib/store";
 import { useT } from "../lib/i18n";
@@ -8,7 +8,7 @@ import Connect from "../components/Connect";
 
 export default function Friends() {
   const t = useT();
-  const { friends, requests, chats, unread, addOwnChat, setActiveChat, gameName, setBg } = useApp();
+  const { friends, requests, chats, unread, addOwnChat, setActiveChat, gameName, setBg, invites, inviteReady, running, dismissInvite, acceptInvite } = useApp();
   const [name, setName] = useState("");
   const [sel, setSel] = useState<number | null>(null);
   const [text, setText] = useState("");
@@ -16,6 +16,11 @@ export default function Friends() {
   const [info, setInfo] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const friend = friends.find((f) => f.user_id === sel) ?? null;
+  const myGame = running[0] ?? null;
+  const inviteBlock = !myGame ? null
+    : !inviteReady ? t("invite.noLobby")
+    : !friend?.online ? t("invite.offline")
+    : friend.game !== myGame ? t("invite.otherGame") : null;
   const msgs = (sel !== null && chats[sel]) || [];
 
   useEffect(() => setBg(null), [setBg]);
@@ -67,6 +72,27 @@ export default function Friends() {
           </section>
         )}
 
+        {invites.length > 0 && (
+          <section aria-label={t("invite.title")}>
+            <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">{t("invite.title")}</h2>
+            <ul className="space-y-2">
+              {invites.map((i) => (
+                <li key={i.id} className="card flex items-center justify-between gap-2 p-3">
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">{i.username}</span>
+                    <span className="block truncate text-xs text-slate-400">{t("invite.to", { game: gameName(i.game) })}</span>
+                  </span>
+                  <span className="flex shrink-0 gap-1">
+                    <button className="btn-primary px-2.5 py-1.5" aria-label={t("invite.accept", { name: i.username })} title={t("invite.acceptHint")}
+                      onClick={() => act(async () => { const r = await acceptInvite(i.id); setInfo(t(r === "launching" ? "invite.launching" : "invite.joined", { game: gameName(i.game) })); })}><Check size={16} /></button>
+                    <button className="btn-ghost px-2.5 py-1.5" aria-label={t("invite.decline", { name: i.username })} onClick={() => dismissInvite(i.id)}><X size={16} /></button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section aria-label={t("friends.list")}>
           <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">{t("friends.listCount", { n: friends.length })}</h2>
           {friends.length === 0 ? <Empty text={t("friends.none")} /> : (
@@ -95,7 +121,13 @@ export default function Friends() {
           <>
             <header className="flex items-center justify-between border-b border-white/5 p-4">
               <div><p className="font-bold text-white">{friend.username}</p><p className="text-xs text-slate-400">{friend.game ? t("friends.playing", { game: gameName(friend.game) }) : friend.online ? t("friends.online") : t("friends.offline")}</p></div>
+              <span className="flex items-center gap-2">
+                {myGame && (
+                  <button className="btn-primary px-3 py-1.5" disabled={!!inviteBlock} title={inviteBlock ?? t("invite.sendHint", { game: gameName(myGame) })}
+                    onClick={() => act(async () => { await api.inviteSend(friend.user_id); }, t("invite.sent", { name: friend.username }))}><Gamepad2 size={14} />{t("invite.send")}</button>
+                )}
               <button className="btn-danger px-3 py-1.5" onClick={() => act(async () => { await api.friendRemove(friend.user_id); setSel(null); })}><Trash2 size={14} />{t("friends.remove")}</button>
+              </span>
             </header>
             <Connect userId={friend.user_id} />
             <div className="flex-1 space-y-2 overflow-y-auto p-4 scrollbar-thin scrollbar-thumb-white/10" aria-live="polite">

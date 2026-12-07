@@ -18,9 +18,9 @@ function Item({ page, icon: Icon, label, badge, current, onGo }: { page: Page; i
 
 export default function Sidebar() {
   const t = useT();
-  const { nav, go, app, downloads, unread, requests } = useApp();
+  const { nav, go, app, downloads, unread, requests, invites } = useApp();
   const active = downloads.filter((d) => ACTIVE_STATES.includes(d.state)).length;
-  const social = Object.values(unread).reduce((a, b) => a + b, 0) + requests.length;
+  const social = Object.values(unread).reduce((a, b) => a + b, 0) + requests.length + invites.length;
 
   return (
     <nav aria-label={t("nav.main")} className="z-10 flex w-[4.5rem] shrink-0 flex-col items-center gap-2 border-r border-white/5 bg-base/80 py-4 backdrop-blur">

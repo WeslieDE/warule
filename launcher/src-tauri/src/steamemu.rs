@@ -73,7 +73,7 @@ pub fn has_lib(dir: &Path) -> bool {
 }
 
 /// SteamID64 aus der VPN-Adresse (im Netz eindeutig): Individual/Public + Kontonummer.
-fn steam_id(vpn_addr: &str) -> u64 {
+pub fn steam_id(vpn_addr: &str) -> u64 {
     let ip = vpn_addr.split('/').next().unwrap_or("");
     let o: Vec<u64> = ip.split('.').filter_map(|x| x.parse().ok()).collect();
     let n = if o.len() == 4 { o[2] * 256 + o[3] } else { 1 };

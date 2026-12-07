@@ -120,6 +120,8 @@ pub struct PlaytimeReport {
 pub enum WsClient {
     Presence { game: Option<String> },
     Chat { to: i64, text: String },
+    /// Einladung ins laufende Spiel (lobby: Steam-Lobby-ID, connect: Rich-Presence-Connect-String; mindestens eines)
+    Invite { to: i64, game: String, lobby: Option<u64>, connect: Option<String> },
 }
 
 /// Server -> Client
@@ -130,6 +132,7 @@ pub enum WsServer {
     Presence { user_id: i64, username: String, online: bool, game: Option<String> },
     Chat { from: i64, username: String, text: String },
     FriendsChanged,
+    Invite { from: i64, username: String, game: String, lobby: Option<u64>, connect: Option<String> },
 }
 
 /// Ein auf den Server hochgeladener Screenshot (max. 1080p, JPEG)

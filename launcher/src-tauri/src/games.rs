@@ -313,7 +313,10 @@ fn netns_wanted(st: &AppState, g: &Installed) -> bool {
     st.games_cache.lk().iter().find(|m| m.id == g.id).map(|m| !m.net_ports.is_empty()).unwrap_or(false) || crate::steamemu::has_lib(&PathBuf::from(&g.path))
 }
 
-pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
+pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> { launch_with(st, id, &[]).await }
+
+/// Startet das Spiel mit zusätzlichen Startargumenten (z.B. `+connect_lobby <id>` bei angenommener Einladung).
+pub async fn launch_with(st: &Arc<AppState>, id: &str, extra: &[String]) -> Result<(), String> {
     let g = st.cfg.lk().installed.iter().find(|g| g.id == id && g.dependency.is_none()).cloned().ok_or_else(|| crate::config::tr("Spiel ist nicht installiert", "The game is not installed"))?;
     if st.running.lk().contains_key(id) { return Err(crate::config::tr("Spiel läuft bereits", "The game is already running")); }
     let dir = PathBuf::from(&g.path);
@@ -321,10 +324,11 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let exe = dir.join(&exe_rel);
     if !exe.is_file() { return Err(format!("{}: {}", crate::config::tr("Startdatei nicht gefunden", "Executable not found"), exe_rel.display())); }
     let cmd = if IS_LINUX && !g.native {
-        proton_command(st, id, &exe.to_string_lossy(), &[], &dir).await?
+        let a: Vec<&str> = extra.iter().map(|s| s.as_str()).collect();
+        proton_command(st, id, &exe.to_string_lossy(), &a, &dir).await?
     } else {
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)); }
-        let mut c = tokio::process::Command::new(&exe); clean_tokio(&mut c); c.current_dir(&dir); c
+        let mut c = tokio::process::Command::new(&exe); clean_tokio(&mut c); c.current_dir(&dir); c.args(extra); c
     };
     let wanted = netns_wanted(st, &g);
     let steam_app = crate::steamemu::app_id(&g.id);
@@ -339,6 +343,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     let _ = std::fs::create_dir_all(log_path.parent().unwrap());
     let log_out = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", crate::config::tr("Logdatei", "Log file")))?;
     let log_err = log_out.try_clone().map_err(|e| e.to_string())?;
+    if in_ns { if let Some(p) = crate::invite::start_ns() { cmd.env("WARULE_INVITE_SOCK", p); } }
     cmd.stdin(Stdio::null()).stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
     #[cfg(unix)] cmd.process_group(0); // eigene Prozessgruppe, damit "Spiel beenden" den ganzen Baum trifft
     let mut child = cmd.spawn().map_err(|e| {
@@ -350,7 +355,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     crate::screenshots::on_start(st, id);
-    if wanted && !in_ns { crate::forward::on_start(st, id).await; }
+    if wanted && !in_ns { crate::forward::on_start(st, id).await; crate::invite::start_udp(); }
     let _ = st.app.emit("games-changed", ());
     let st2 = st.clone();
     tokio::spawn(async move {
@@ -370,6 +375,7 @@ pub async fn launch(st: &Arc<AppState>, id: &str) -> Result<(), String> {
         }
         st2.running.lk().remove(&g.id);
         st2.forwarders.lk().remove(&g.id);
+        crate::invite::stop();
         crate::steamemu::restore(&PathBuf::from(&g.path));
         crate::screenshots::on_stop(&st2);
         busy(&st2, &g.id, true);

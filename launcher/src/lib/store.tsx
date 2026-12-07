@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, on } from "./api";
 import { t as tr } from "./i18n";
 import { reportError, reportInfo } from "../components/Toaster";
-import type { GameErrorEvent, AppState, ChatMsg, DownloadItem, Friend, FriendRequest, GameMeta, InstalledGame } from "./types";
+import type { GameErrorEvent, AppState, ChatMsg, DownloadItem, Friend, FriendRequest, GameInvite, GameMeta, InstalledGame } from "./types";
 
 export type Page = "store" | "library" | "friends" | "downloads" | "gallery" | "runners" | "settings";
 export const ACTIVE_STATES = ["queued", "downloading", "paused", "extracting", "installing"];
@@ -22,6 +22,12 @@ interface Ctx {
   requests: FriendRequest[];
   chats: Record<number, ChatMsg[]>;
   unread: Record<number, number>;
+  /** Einladungen von Freunden in ihr laufendes Spiel (ans Spiel geht sie erst nach Annehmen) */
+  invites: GameInvite[];
+  /** Das eigene laufende Spiel bietet Beitreten an (Lobby/Connect-String) -> Einladen möglich */
+  inviteReady: boolean;
+  dismissInvite: (id: number) => void;
+  acceptInvite: (id: number) => Promise<"injected" | "launching">;
   addOwnChat: (to: number, text: string) => void;
   setActiveChat: (id: number | null) => void;
   nav: { page: Page; gameId: string | null };
@@ -60,6 +66,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [nav, setNav] = useState<{ page: Page; gameId: string | null }>({ page: "store", gameId: null });
   const [bg, setBg] = useState<string | null>(null);
   const [galleryGame, setGalleryGame] = useState<string | null>(null);
+  const [invites, setInvites] = useState<GameInvite[]>([]);
+  const [inviteReady, setInviteReady] = useState(false);
+  const gamesRef = useRef<GameMeta[]>([]);
+  gamesRef.current = games;
   const activeChat = useRef<number | null>(null);
   const [protonReady, setProtonReady] = useState(true);
   const [gameError, setGameError] = useState<GameErrorEvent | null>(null);
@@ -91,6 +101,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     api.wishlist().then(setWishlist).catch(() => {});
     api.listDownloads().then(setDownloads).catch(() => {});
     api.friends().then(setFriends).catch(() => {});
+    api.inviteList().then(setInvites).catch(() => {});
+    api.inviteReady().then(setInviteReady).catch(() => {});
     reloadRequests();
     reloadGames();
   }, [loggedIn, reloadGames, reloadRequests]);
@@ -105,6 +117,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       on("screenshot-taken", () => reportInfo(tr("shots.taken"))),
       on("screenshot-error", (m) => reportError(m)),
       on("session-expired", () => { setApp((a) => (a ? { ...a, logged_in: false } : a)); }),
+      on("invite", (i) => {
+        setInvites((l) => [...l.filter((x) => !(x.from === i.from && x.game === i.game)), i]);
+        reportInfo(tr("invite.received", { name: i.username, game: gamesRef.current.find((g) => g.id === i.game)?.name ?? i.game }));
+      }),
+      on("invite-ready", setInviteReady),
       on("chat", (m) => {
         setChats((c) => ({ ...c, [m.from]: [...(c[m.from] ?? []), { mine: false, text: m.text, ts: Date.now() }] }));
         if (activeChat.current !== m.from) setUnread((u) => ({ ...u, [m.from]: (u[m.from] ?? 0) + 1 }));
@@ -120,15 +137,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     activeChat.current = id;
     if (id !== null) setUnread((u) => (u[id] ? { ...u, [id]: 0 } : u));
   }, []);
+  const dismissInvite = useCallback((id: number) => { setInvites((l) => l.filter((i) => i.id !== id)); api.inviteDismiss(id).catch(() => {}); }, []);
+  const acceptInvite = useCallback(async (id: number) => {
+    const r = await api.inviteAccept(id);
+    setInvites((l) => l.filter((i) => i.id !== id));
+    return r;
+  }, []);
   const go = useCallback((page: Page, gameId: string | null = null) => setNav({ page, gameId }), []);
   const openGallery = useCallback((g: string | null = null) => { setGalleryGame(g); setNav({ page: "gallery", gameId: null }); }, []);
   const gameName = useCallback((id: string) => games.find((g) => g.id === id)?.name ?? id, [games]);
 
   const value = useMemo<Ctx>(() => ({
     app, ready, setApp, reloadApp, games, installed, running, wishlist, setWishlist, downloads, friends, requests,
-    chats, unread, addOwnChat, setActiveChat, nav, go, galleryGame, openGallery, bg, setBg, gameName, reloadGames, refreshAll, protonReady, gameError, clearGameError: () => setGameError(null),
+    chats, unread, invites, inviteReady, dismissInvite, acceptInvite, addOwnChat, setActiveChat, nav, go, galleryGame, openGallery, bg, setBg, gameName, reloadGames, refreshAll, protonReady, gameError, clearGameError: () => setGameError(null),
     needsProton: (g) => app?.os === "linux" && !!g && !g.linux,
-  }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread,
+  }), [app, ready, reloadApp, games, installed, running, wishlist, downloads, friends, requests, chats, unread, invites, inviteReady, dismissInvite, acceptInvite,
     addOwnChat, setActiveChat, nav, go, galleryGame, openGallery, bg, gameName, reloadGames, refreshAll, protonReady, gameError]);
 
   return <C.Provider value={value}>{children}</C.Provider>;

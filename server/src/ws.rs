@@ -65,6 +65,14 @@ async fn run(sock: WebSocket, u: AuthUser, st: AppState) {
                 let f: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM friendships WHERE accepted=1 AND ((requester=?1 AND addressee=?2) OR (requester=?2 AND addressee=?1))").bind(u.id).bind(to).fetch_optional(&st.db).await.ok().flatten();
                 if f.is_some() { send_to(&st, to, WsServer::Chat { from: u.id, username: u.username.clone(), text }).await; }
             }
+            Ok(WsClient::Invite { to, game, lobby, connect }) => {
+                let game: String = game.chars().take(64).collect();
+                let connect: Option<String> = connect.map(|c| c.chars().take(255).collect()).filter(|c: &String| !c.is_empty());
+                let lobby = lobby.filter(|l| *l != 0);
+                if game.is_empty() || (lobby.is_none() && connect.is_none()) { continue; }
+                let f: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM friendships WHERE accepted=1 AND ((requester=?1 AND addressee=?2) OR (requester=?2 AND addressee=?1))").bind(u.id).bind(to).fetch_optional(&st.db).await.ok().flatten();
+                if f.is_some() { send_to(&st, to, WsServer::Invite { from: u.id, username: u.username.clone(), game, lobby, connect }).await; }
+            }
             Err(_) => {}
         }
     }
