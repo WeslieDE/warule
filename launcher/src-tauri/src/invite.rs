@@ -91,6 +91,13 @@ pub fn build_invite(src: u64, dst: u64, lobby: Option<u64>, connect: Option<&str
     m
 }
 
+/// `Common_Message` mit `Friend` (nur Id + Name, ohne AppID): macht den Freund in `GetFriendCount`/`GetFriendByIndex` sichtbar.
+pub fn build_friend(id: u64, name: &str) -> Vec<u8> {
+    let mut f = vec![]; put_num(&mut f, 1, id); put_len(&mut f, 2, name.as_bytes());
+    let mut m = vec![]; put_num(&mut m, 1, id); put_len(&mut m, 9, &f);
+    m
+}
+
 // ---------- IP-Pakete (Namespace-Helfer) ----------
 /// IPv4/UDP-Paket (ohne UDP-Prüfsumme) von `src` an `dst`, Port jeweils der gbe-Port.
 pub fn ip_packet(src: Ipv4Addr, dst: Ipv4Addr, payload: &[u8]) -> Vec<u8> {
@@ -181,6 +188,26 @@ pub fn stop() {
     *SINK.lk() = None;
     #[cfg(unix)] { if let Some(h) = NS_TASK.lk().take() { h.abort(); } let _ = std::fs::remove_file(std::env::temp_dir().join(format!("warule-inv-{}.sock", std::process::id()))); }
     set_state(None);
+}
+
+/// Freundesliste des Launchers ins Spiel bringen: gbe kennt sonst nur Freunde, deren Spiel gerade verbunden ist. Wer dasselbe Spiel
+/// spielt, meldet sich selbst (mit Lobby/Rich Presence) – diese Einträge würden wir nur überschreiben, also nur die übrigen einspielen.
+/// Läuft, solange das Spiel läuft; wiederholt sich, weil gbe Freunde beim Trennen vergisst und das Spiel evtl. noch nicht lauscht.
+pub fn start_sync(st: std::sync::Arc<AppState>, game: String) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            if SINK.lk().is_none() || !st.running.lk().contains_key(&game) { return; }
+            let my = st.cfg.lk().wg.as_ref().map(|w| w.address.clone()).unwrap_or_default();
+            let Ok(dst) = my.split('/').next().unwrap_or("").parse::<Ipv4Addr>() else { continue };
+            let (peers, friends) = (st.peers.lk().clone(), st.friends.lk().clone());
+            for p in peers {
+                if friends.iter().any(|f| f.user_id == p.user_id && f.game.as_deref() == Some(game.as_str())) { continue; }
+                let Ok(src) = p.ip.parse::<Ipv4Addr>() else { continue };
+                let _ = deliver(src, dst, build_friend(crate::steamemu::steam_id(&p.ip), &p.username)).await;
+            }
+        }
+    });
 }
 
 /// Spielt `payload` ins laufende Spiel ein. `src`/`dst`: VPN-Adressen von Absender und uns (nur im Namespace nötig).
@@ -301,6 +328,16 @@ mod tests {
         let Val::Bytes(fm) = &fields(&m).unwrap()[2].1 else { panic!() };
         let fm = fields(fm).unwrap();
         assert!(matches!(fm[0], (1, Val::Num(1))) && matches!(fm[1], (3, Val::Bytes(b"join=abc"))));
+    }
+
+    #[test]
+    fn friend_entry_roundtrip() {
+        let m = build_friend(76561197960267001, "alice");
+        let s = parse_friend(&m).unwrap();
+        assert_eq!(s, GameState::default());
+        let top = fields(&m).unwrap();
+        let Val::Bytes(f) = &top[1].1 else { panic!() };
+        assert!(fields(f).unwrap().iter().any(|(n, v)| *n == 2 && matches!(v, Val::Bytes(b"alice"))));
     }
 
     #[test]

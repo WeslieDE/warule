@@ -356,6 +356,7 @@ pub async fn launch_with(st: &Arc<AppState>, id: &str, extra: &[String]) -> Resu
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     crate::screenshots::on_start(st, id);
     if wanted && !in_ns { crate::forward::on_start(st, id).await; crate::invite::start_udp(); }
+    crate::invite::start_sync(st.clone(), id.to_string());
     let _ = st.app.emit("games-changed", ());
     let st2 = st.clone();
     tokio::spawn(async move {
