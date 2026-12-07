@@ -338,15 +338,16 @@ pub async fn launch_with(st: &Arc<AppState>, id: &str, extra: &[String]) -> Resu
     busy(st, &g.id, true);
     sync_down(st, &g).await;
     busy(st, &g.id, false);
-    crate::steamemu::prepare(st, &dir, steam_app, in_ns).await;
+    let emu = crate::steamemu::prepare(st, &dir, steam_app, in_ns).await > 0;
     let log_path = base_dir().join("logs").join(format!("game-{}.log", g.id));
     let _ = std::fs::create_dir_all(log_path.parent().unwrap());
     let log_out = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", crate::config::tr("Logdatei", "Log file")))?;
     let log_err = log_out.try_clone().map_err(|e| e.to_string())?;
-    if in_ns { if let Some(p) = crate::invite::start_ns() { cmd.env("WARULE_INVITE_SOCK", p); } }
+    if in_ns && emu { if let Some(p) = crate::invite::start_ns() { cmd.env("WARULE_INVITE_SOCK", p); } }
     cmd.stdin(Stdio::null()).stdout(Stdio::from(log_out)).stderr(Stdio::from(log_err));
     #[cfg(unix)] cmd.process_group(0); // eigene Prozessgruppe, damit "Spiel beenden" den ganzen Baum trifft
     let mut child = cmd.spawn().map_err(|e| {
+        crate::invite::stop();
         let how = if IS_LINUX && !g.native { "Proton/umu-run konnte nicht gestartet werden" } else { "Start fehlgeschlagen" };
         format!("{how}: {e}")
     })?;
@@ -355,8 +356,8 @@ pub async fn launch_with(st: &Arc<AppState>, id: &str, extra: &[String]) -> Resu
     st.pause_all_for_game();
     st.set_presence(Some(id.to_string()), Some(g.name.clone()));
     crate::screenshots::on_start(st, id);
-    if wanted && !in_ns { crate::forward::on_start(st, id).await; crate::invite::start_udp(); }
-    crate::invite::start_sync(st.clone(), id.to_string());
+    if wanted && !in_ns { crate::forward::on_start(st, id).await; if emu { crate::invite::start_udp(); } }
+    if emu { crate::invite::start_sync(st.clone(), id.to_string()); }
     let _ = st.app.emit("games-changed", ());
     let st2 = st.clone();
     tokio::spawn(async move {

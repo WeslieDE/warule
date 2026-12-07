@@ -130,6 +130,7 @@ async fn logout(st: S<'_>) -> R<()> {
     let (srv, tok) = { let c = st.cfg.lk(); (c.server_url.clone(), c.access_token.clone()) };
     if let (Some(s), Some(t)) = (srv, tok) { let _ = st.http.post(format!("{s}/oauth/revoke")).json(&serde_json::json!({"token": t})).send().await; }
     st.clear_session();
+    invite::clear_invites();
     Ok(())
 }
 #[tauri::command] fn set_install_dir(st: S, path: String) -> R<()> {

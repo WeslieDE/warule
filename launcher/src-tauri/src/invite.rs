@@ -116,13 +116,69 @@ pub fn ip_packet(src: Ipv4Addr, dst: Ipv4Addr, payload: &[u8]) -> Vec<u8> {
     h
 }
 
-/// Friend-Zustand aus einem vom Spiel ausgehenden IP-Paket (nur UDP an den gbe-Port).
-pub fn sniff_ip(pkt: &[u8]) -> Option<GameState> {
-    if pkt.len() < 28 || pkt[0] >> 4 != 4 || pkt[9] != 17 { return None; }
-    let ihl = usize::from(pkt[0] & 15) * 4;
-    let udp = pkt.get(ihl..)?;
-    if udp.len() < 8 || u16::from_be_bytes([udp[2], udp[3]]) != PORT { return None; }
-    parse_friend(&udp[8..])
+/// Setzt gbe-TCP-Strom (`u32` Länge little-endian + Protobuf, `send_buffer_tcp` in gbe `network.cpp`) wieder zu Nachrichten zusammen.
+/// gbe verschickt seine Friend-Daten nur „reliable“, also ausschließlich per TCP.
+#[derive(Default)]
+pub struct Framer { buf: Vec<u8> }
+impl Framer {
+    /// Neuester Friend-Zustand aus den vollständigen Nachrichten (None, wenn keine dabei war).
+    pub fn push(&mut self, data: &[u8]) -> Option<GameState> {
+        self.buf.extend_from_slice(data);
+        let mut last = None;
+        while self.buf.len() >= 4 {
+            let len = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) as usize;
+            if len > 1 << 20 { self.buf.clear(); break; }
+            if self.buf.len() < 4 + len { break; }
+            if let Some(s) = parse_friend(&self.buf[4..4 + len]) { last = Some(s); }
+            self.buf.drain(..4 + len);
+        }
+        last
+    }
+}
+
+struct Flow { next: u32, framer: Framer, dead: bool }
+/// Liest die vom Spiel ausgehenden IP-Pakete (TUN) mit und liefert den Friend-Zustand (UDP-Datagramme und TCP-Ströme am gbe-Port).
+#[derive(Default)]
+pub struct Sniffer { flows: std::collections::HashMap<(u32, u16, u32, u16), Flow> }
+impl Sniffer {
+    pub fn packet(&mut self, pkt: &[u8]) -> Option<GameState> {
+        if pkt.len() < 28 || pkt[0] >> 4 != 4 { return None; }
+        let ihl = usize::from(pkt[0] & 15) * 4;
+        let total = usize::from(u16::from_be_bytes([pkt[2], pkt[3]])).min(pkt.len());
+        let l4 = pkt.get(ihl..total)?;
+        let (sport, dport) = (u16::from_be_bytes([l4[0], l4[1]]), u16::from_be_bytes([l4[2], l4[3]]));
+        match pkt[9] {
+            17 if dport == PORT && l4.len() >= 8 => parse_friend(&l4[8..]),
+            6 if (sport == PORT || dport == PORT) && l4.len() >= 20 => {
+                let seq = u32::from_be_bytes([l4[4], l4[5], l4[6], l4[7]]);
+                let doff = usize::from(l4[12] >> 4) * 4;
+                let flags = l4[13];
+                let key = (u32::from_be_bytes([pkt[12], pkt[13], pkt[14], pkt[15]]), sport, u32::from_be_bytes([pkt[16], pkt[17], pkt[18], pkt[19]]), dport);
+                if self.flows.len() > 256 { self.flows.clear(); }
+                if flags & 0x02 != 0 { self.flows.insert(key, Flow { next: seq.wrapping_add(1), framer: Framer::default(), dead: false }); return None; }
+                if flags & 0x05 != 0 { self.flows.remove(&key); return None; } // FIN/RST
+                let data = l4.get(doff..)?;
+                if data.is_empty() { return None; }
+                let f = self.flows.entry(key).or_insert(Flow { next: seq, framer: Framer::default(), dead: false });
+                if f.dead { return None; }
+                let behind = f.next.wrapping_sub(seq) as i32; // >0: Wiederholung
+                if behind < 0 { f.dead = true; return None; } // Lücke: nicht mehr zuverlässig zusammensetzbar
+                let skip = behind as usize;
+                if skip >= data.len() { return None; }
+                f.next = seq.wrapping_add(data.len() as u32);
+                f.framer.push(&data[skip..])
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Argumente für den Spielstart aus einem `connect`-String eines Freundes: nur `+key value`-Paare ohne Steuerzeichen/Optionen mit `-`
+/// (sonst könnte ein Freund beliebige Startoptionen des Spiels setzen).
+fn safe_args(connect: &str) -> Result<Vec<String>, String> {
+    let t: Vec<String> = connect.split_whitespace().map(String::from).collect();
+    let ok = !t.is_empty() && t.len() <= 8 && t.iter().all(|a| a.len() <= 200 && !a.starts_with('-') && !a.chars().any(|c| c.is_control() || c == '"' || c == '\'')) && t[0].starts_with('+');
+    if ok { Ok(t) } else { Err(crate::config::tr("Der Beitritts-Link der Einladung wird nicht unterstützt", "The invitation's join link is not supported")) }
 }
 
 // ---------- Zustand ----------
@@ -184,6 +240,9 @@ pub fn start_ns() -> Option<String> {
 #[cfg(not(unix))]
 pub fn start_ns() -> Option<String> { None }
 
+/// Abmelden: offene Einladungen verwerfen.
+pub fn clear_invites() { INVITES.lk().clear(); }
+
 /// Spielende: Zustand und Kanäle verwerfen.
 pub fn stop() {
     *SINK.lk() = None;
@@ -206,7 +265,10 @@ pub fn start_sync(st: std::sync::Arc<AppState>, game: String) {
             let (peers, friends) = (st.peers.lk().clone(), st.friends.lk().clone());
             let forward = matches!(SINK.lk().as_ref(), Some(Sink::Udp));
             for p in peers {
-                let same = friends.iter().any(|f| f.user_id == p.user_id && f.game.as_deref() == Some(game.as_str()));
+                // nur Freunde, die online sind; wer ein anderes Spiel spielt, ist hier nicht erreichbar
+                let Some(fr) = friends.iter().find(|f| f.user_id == p.user_id).filter(|f| f.online) else { continue };
+                let same = fr.game.as_deref() == Some(game.as_str());
+                if !same && fr.game.is_some() { continue; }
                 // Ohne Namespace (z.B. Windows) kommen die Selbstmeldungen der Mitspieler evtl. nicht an (TCP): einmalig mit AppID einspielen
                 if same && (!forward || !once.insert(p.user_id)) { continue; }
                 if !same { once.remove(&p.user_id); }
@@ -267,14 +329,20 @@ pub fn send(st: &AppState, user_id: i64) -> Result<(), String> {
     let s = STATE.lk().clone().ok_or_else(|| crate::config::tr("Das Spiel bietet noch kein Beitreten an (keine Lobby)", "The game does not offer joining yet (no lobby)"))?;
     let f = st.friends.lk().iter().find(|f| f.user_id == user_id).cloned().ok_or_else(|| crate::config::tr("Unbekannter Freund", "Unknown friend"))?;
     if !f.online { return Err(crate::config::tr("Der Freund ist offline", "The friend is offline")); }
-    if f.game.as_deref() != Some(game.as_str()) { return Err(crate::config::tr("Der Freund spielt dieses Spiel nicht", "The friend is not playing this game")); }
     st.ws_tx.lk().as_ref().ok_or_else(|| crate::config::tr("Nicht verbunden", "Not connected"))?
         .send(WsClient::Invite { to: user_id, game, lobby: s.lobby, connect: s.connect }).map_err(|e| e.to_string())
 }
 
 /// Einladung annehmen. "injected": ans laufende Spiel gemeldet; "launching": Spiel wird mit Beitritts-Argumenten gestartet.
 pub async fn accept(st: &std::sync::Arc<AppState>, id: u64) -> Result<&'static str, String> {
-    let inv = pending().into_iter().find(|i| i.id == id).ok_or_else(|| crate::config::tr("Einladung ist abgelaufen", "The invitation has expired"))?;
+    // Einladung sofort entnehmen (Doppelklick darf nicht zweimal starten); bei Fehler wieder zurücklegen
+    let inv = { let t = now(); let mut v = INVITES.lk(); let p = v.iter().position(|i| i.id == id && t - i.at < TTL_SECS).ok_or_else(|| crate::config::tr("Einladung ist abgelaufen", "The invitation has expired"))?; v.remove(p) };
+    let res = accept_inner(st, &inv).await;
+    if res.is_err() { INVITES.lk().push(inv); }
+    res
+}
+
+async fn accept_inner(st: &std::sync::Arc<AppState>, inv: &Incoming) -> Result<&'static str, String> {
     let result = if st.running.lk().contains_key(&inv.game) {
         let peers = crate::wg::refresh_peers(st).await;
         let peer = peers.iter().find(|p| p.user_id == inv.from).ok_or_else(|| crate::config::tr("Der Freund hat keinen Tunnel", "The friend has no tunnel"))?;
@@ -286,13 +354,12 @@ pub async fn accept(st: &std::sync::Arc<AppState>, id: u64) -> Result<&'static s
     } else {
         let args: Vec<String> = match (inv.lobby, &inv.connect) {
             (Some(l), _) => vec!["+connect_lobby".into(), l.to_string()],
-            (None, Some(c)) => c.split_whitespace().map(String::from).collect(),
+            (None, Some(c)) => safe_args(c)?,
             _ => vec![],
         };
         crate::games::launch_with(st, &inv.game, &args).await?;
         "launching"
     };
-    dismiss(id);
     Ok(result)
 }
 
@@ -347,6 +414,43 @@ mod tests {
         assert!(fields(f).unwrap().iter().any(|(n, v)| *n == 2 && matches!(v, Val::Bytes(b"alice"))));
     }
 
+    /// gbe-TCP: Längenpräfix + Friend-Nachricht, über Segmentgrenzen, mit Wiederholung
+    #[test]
+    fn tcp_stream_framing() {
+        let msg = friend_msg(5, Some("+join x"), 99);
+        let mut stream = (msg.len() as u32).to_le_bytes().to_vec();
+        stream.extend_from_slice(&msg);
+        let mut f = Framer::default();
+        assert!(f.push(&stream[..3]).is_none());
+        assert!(f.push(&stream[3..10]).is_none());
+        let s = f.push(&stream[10..]).unwrap();
+        assert_eq!((s.lobby, s.connect.as_deref()), (Some(99), Some("+join x")));
+
+        let tcp = |seq: u32, flags: u8, data: &[u8]| {
+            let total = 40 + data.len();
+            let mut p = vec![0x45, 0, (total >> 8) as u8, total as u8, 0, 0, 0, 0, 64, 6, 0, 0, 10, 77, 0, 2, 10, 77, 0, 3];
+            p.extend_from_slice(&40000u16.to_be_bytes()); p.extend_from_slice(&PORT.to_be_bytes());
+            p.extend_from_slice(&seq.to_be_bytes()); p.extend_from_slice(&[0; 4]);
+            p.extend_from_slice(&[0x50, flags, 0, 0, 0, 0, 0, 0]);
+            p.extend_from_slice(data); p
+        };
+        let mut sn = Sniffer::default();
+        assert!(sn.packet(&tcp(1000, 0x02, &[])).is_none());
+        assert!(sn.packet(&tcp(1001, 0x10, &stream[..6])).is_none());
+        assert!(sn.packet(&tcp(1001, 0x10, &stream[..6])).is_none()); // Wiederholung
+        let s = sn.packet(&tcp(1007, 0x10, &stream[6..])).unwrap();
+        assert_eq!(s.lobby, Some(99));
+    }
+
+    #[test]
+    fn join_args_are_restricted() {
+        assert_eq!(safe_args("+connect_lobby 42").unwrap(), vec!["+connect_lobby", "42"]);
+        assert!(safe_args("-insecure +exec x").is_err());
+        assert!(safe_args("+join -batchmode").is_err());
+        assert!(safe_args("+a \"b").is_err());
+        assert!(safe_args("").is_err());
+    }
+
     #[test]
     fn ip_packet_roundtrip_and_checksum() {
         let payload = friend_msg(5, Some("x"), 77);
@@ -355,6 +459,6 @@ mod tests {
         let sum: u32 = p[..20].chunks(2).map(|c| u32::from(u16::from_be_bytes([c[0], c[1]]))).sum();
         let folded = (sum & 0xffff) + (sum >> 16);
         assert_eq!(folded & 0xffff, 0xffff, "IPv4-Prüfsumme");
-        assert_eq!(sniff_ip(&p).unwrap().lobby, Some(77));
+        assert_eq!(Sniffer::default().packet(&p).unwrap().lobby, Some(77));
     }
 }

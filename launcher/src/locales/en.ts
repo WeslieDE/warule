@@ -110,7 +110,6 @@ const en: Record<string, string> = {
   "invite.sent": "Invitation sent to {name}.",
   "invite.noLobby": "The game does not offer joining yet – create a lobby or party in the game first.",
   "invite.offline": "The friend is offline.",
-  "invite.otherGame": "The friend is not playing this game right now.",
   "downloads.title": "Downloads",
   "downloads.pausedWhileRunning": "Downloads are paused while a game is running.",
   "downloads.none": "No downloads.",

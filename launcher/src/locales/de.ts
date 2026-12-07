@@ -110,7 +110,6 @@ const de: Record<string, string> = {
   "invite.sent": "Einladung an {name} gesendet.",
   "invite.noLobby": "Das Spiel bietet noch kein Beitreten an – erstelle zuerst eine Lobby bzw. Gruppe im Spiel.",
   "invite.offline": "Der Freund ist offline.",
-  "invite.otherGame": "Der Freund spielt dieses Spiel gerade nicht.",
   "downloads.title": "Downloads",
   "downloads.pausedWhileRunning": "Downloads pausieren, solange ein Spiel läuft.",
   "downloads.none": "Keine Downloads.",

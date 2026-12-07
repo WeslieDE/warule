@@ -185,11 +185,12 @@ pub fn helper_main(args: Vec<String>) -> ! {
         tokio::spawn(async move {
             let mut buf = vec![0u8; 65536];
             let mut last: Option<crate::invite::GameState> = None;
+            let mut sniffer = crate::invite::Sniffer::default();
             loop {
                 let Ok(mut g) = t1.readable().await else { break };
                 match g.try_io(|f| tun::read(f.get_ref(), &mut buf)) {
                     Ok(Ok(n)) => {
-                        if let Some(s) = crate::invite::sniff_ip(&buf[..n]) {
+                        if let Some(s) = sniffer.packet(&buf[..n]) {
                             if last.as_ref() != Some(&s) {
                                 let _ = ev_tx.send(serde_json::json!({"lobby": s.lobby, "connect": s.connect}).to_string());
                                 last = Some(s);

@@ -67,16 +67,19 @@ fn udp_socket() -> udp::Socket<'static> {
 fn now(t0: std::time::Instant) -> Instant { Instant::from_millis(t0.elapsed().as_millis() as i64) }
 
 /// Kopiert zwischen einer lokalen TCP-Verbindung und dem Manager.
-async fn bridge(stream: TcpStream, to_mgr: mpsc::Sender<Vec<u8>>, mut from_mgr: mpsc::Receiver<Vec<u8>>, notify: Arc<Notify>) {
+/// `sniff`: Strom des gbe-Ports mitlesen (Friend-Zustand für Einladungen)
+async fn bridge(stream: TcpStream, to_mgr: mpsc::Sender<Vec<u8>>, mut from_mgr: mpsc::Receiver<Vec<u8>>, notify: Arc<Notify>, sniff: bool) {
     let _ = stream.set_nodelay(true);
     let (mut r, mut w) = stream.into_split();
     let n2 = notify.clone();
     let up = async move {
         let mut b = vec![0u8; 16384];
+        let mut framer = crate::invite::Framer::default();
         loop {
             match r.read(&mut b).await {
                 Ok(0) | Err(_) => break,
-                Ok(n) => { if to_mgr.send(b[..n].to_vec()).await.is_err() { break } n2.notify_one(); }
+                Ok(n) => {
+                    if sniff { if let Some(s) = framer.push(&b[..n]) { crate::invite::set_state(Some(s)); } } if to_mgr.send(b[..n].to_vec()).await.is_err() { break } n2.notify_one(); }
             }
         }
         drop(to_mgr);
@@ -117,7 +120,7 @@ pub fn start(cfg: TunnelCfg, peers: Vec<WgPeer>, ports: Vec<NetPort>, transport:
                         let (m_tx, m_rx) = mpsc::channel(64);
                         if cmd_tx.send(Cmd::Tcp { peer, port, to_app: m_tx, from_app: a_rx }).await.is_err() { return }
                         notify.notify_one();
-                        tokio::spawn(bridge(s, a_tx, m_rx, notify.clone()));
+                        tokio::spawn(bridge(s, a_tx, m_rx, notify.clone(), port == crate::steamemu::PORT));
                     }
                 }));
             } else {
@@ -196,7 +199,7 @@ async fn manager(my_ip: Ipv4Addr, prefix: u8, ports: Vec<NetPort>, mut from_tunn
                 let (m_tx, m_rx) = mpsc::channel::<Vec<u8>>(64);
                 conns.push(Conn { h, to_app: Some(m_tx), from_app: a_rx, pending: vec![], app_closed: false });
                 let n = notify.clone();
-                tokio::spawn(async move { if let Ok(s) = TcpStream::connect(("127.0.0.1", port)).await { bridge(s, a_tx, m_rx, n).await; } });
+                tokio::spawn(async move { if let Ok(s) = TcpStream::connect(("127.0.0.1", port)).await { bridge(s, a_tx, m_rx, n, port == crate::steamemu::PORT).await; } });
                 let mut s = tcp_socket();
                 let _ = s.listen(port);
                 tcp_listen.insert(port, sockets.add(s));

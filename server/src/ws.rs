@@ -52,6 +52,7 @@ async fn run(sock: WebSocket, u: AuthUser, st: AppState) {
             if sink.send(Message::Text(serde_json::to_string(&m).unwrap().into())).await.is_err() { break; }
         }
     });
+    let mut last_invite = std::time::Instant::now() - std::time::Duration::from_secs(60);
     while let Some(Ok(msg)) = stream.next().await {
         let Message::Text(t) = msg else { if matches!(msg, Message::Close(_)) { break } else { continue } };
         if t.len() > 8192 { continue; }
@@ -70,6 +71,11 @@ async fn run(sock: WebSocket, u: AuthUser, st: AppState) {
                 let connect: Option<String> = connect.map(|c| c.chars().take(255).collect()).filter(|c: &String| !c.is_empty());
                 let lobby = lobby.filter(|l| *l != 0);
                 if game.is_empty() || (lobby.is_none() && connect.is_none()) { continue; }
+                // höchstens eine Einladung alle 3 s und nur für das Spiel, das der Absender gerade spielt
+                if last_invite.elapsed() < std::time::Duration::from_secs(3) { continue; }
+                let playing = st.hub.conns.lock().await.get(&u.id).map(|v| v.iter().any(|c| c.game.as_deref() == Some(game.as_str()))).unwrap_or(false);
+                if !playing { continue; }
+                last_invite = std::time::Instant::now();
                 let f: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM friendships WHERE accepted=1 AND ((requester=?1 AND addressee=?2) OR (requester=?2 AND addressee=?1))").bind(u.id).bind(to).fetch_optional(&st.db).await.ok().flatten();
                 if f.is_some() { send_to(&st, to, WsServer::Invite { from: u.id, username: u.username.clone(), game, lobby, connect }).await; }
             }

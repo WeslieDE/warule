@@ -19,8 +19,7 @@ export default function Friends() {
   const myGame = running[0] ?? null;
   const inviteBlock = !myGame ? null
     : !inviteReady ? t("invite.noLobby")
-    : !friend?.online ? t("invite.offline")
-    : friend.game !== myGame ? t("invite.otherGame") : null;
+    : !friend?.online ? t("invite.offline") : null;
   const msgs = (sel !== null && chats[sel]) || [];
 
   useEffect(() => setBg(null), [setBg]);

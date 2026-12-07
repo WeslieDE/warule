@@ -139,9 +139,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   const dismissInvite = useCallback((id: number) => { setInvites((l) => l.filter((i) => i.id !== id)); api.inviteDismiss(id).catch(() => {}); }, []);
   const acceptInvite = useCallback(async (id: number) => {
-    const r = await api.inviteAccept(id);
-    setInvites((l) => l.filter((i) => i.id !== id));
-    return r;
+    try {
+      const r = await api.inviteAccept(id);
+      setInvites((l) => l.filter((i) => i.id !== id));
+      return r;
+    } catch (e) {
+      api.inviteList().then(setInvites).catch(() => {}); // abgelaufene Einladungen verschwinden auch im UI
+      throw e;
+    }
   }, []);
   const go = useCallback((page: Page, gameId: string | null = null) => setNav({ page, gameId }), []);
   const openGallery = useCallback((g: string | null = null) => { setGalleryGame(g); setNav({ page: "gallery", gameId: null }); }, []);
